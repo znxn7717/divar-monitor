@@ -1,22 +1,18 @@
-# اجرای دائمی ربات شکار طلادار دیوار
+# ربات شکار طلادار دیوار
 #
-#   ساخت و اجرا:      docker compose up -d --build
-#   لاگ زنده:         docker compose logs -f
-#   توقف:             docker compose down
-#   بعد از تغییر config.json:   docker compose restart
+#   1Panel:        Container → Compose → CreateCompose → From Path → همین پوشه
+#   خط فرمان:      docker compose up -d --build
+#   لاگ زنده:      docker compose logs -f
+#   توقف:          docker compose down
+#   تغییر تنظیمات: config.json را ویرایش کنید و docker compose restart
 #
+# نکته: این فایل عمداً image: ندارد — با image: پنل 1Panel به‌جای build
+# دنبال کشیدن ایمیج از Docker Hub می‌رود و خطای «pull access denied» می‌گیرد.
 services:
   divar-gold-monitor:
     build: .
-    image: divar-gold-monitor:latest
     container_name: divar-gold-monitor
     restart: unless-stopped
-    environment:
-      TZ: Asia/Tehran
     volumes:
-      # وضعیت (آگهی‌های دیده‌شده) و لاگ‌ها در پوشهٔ data هاست می‌مانند
-      # و بین توقف/بازسازی کانتینر حفظ می‌شوند.
-      - ./data:/app/data
-      # تنظیمات از هاست خوانده می‌شود؛ برای تغییر، همین فایل را ویرایش
-      # کنید و کانتینر را ری‌استارت کنید (لازم نیست تصویر دوباره ساخته شود).
-      - ./config.json:/app/config.json:ro
+      - ./data:/app/data              # حافظهٔ آگهی‌ها و لاگ‌ها روی هاست می‌ماند
+      - ./config.json:/app/config.json:ro   # تغییر تنظیمات بدون build مجدد
