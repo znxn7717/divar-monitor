@@ -1,0 +1,22 @@
+# اجرای دائمی ربات شکار طلادار دیوار
+#
+#   ساخت و اجرا:      docker compose up -d --build
+#   لاگ زنده:         docker compose logs -f
+#   توقف:             docker compose down
+#   بعد از تغییر config.json:   docker compose restart
+#
+services:
+  divar-gold-monitor:
+    build: .
+    image: divar-gold-monitor:latest
+    container_name: divar-gold-monitor
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Tehran
+    volumes:
+      # وضعیت (آگهی‌های دیده‌شده) و لاگ‌ها در پوشهٔ data هاست می‌مانند
+      # و بین توقف/بازسازی کانتینر حفظ می‌شوند.
+      - ./data:/app/data
+      # تنظیمات از هاست خوانده می‌شود؛ برای تغییر، همین فایل را ویرایش
+      # کنید و کانتینر را ری‌استارت کنید (لازم نیست تصویر دوباره ساخته شود).
+      - ./config.json:/app/config.json:ro
