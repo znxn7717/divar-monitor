@@ -10,8 +10,9 @@
 وجود ندارد. فقط کتابخانهٔ استاندارد پایتون ۳.۷+.
 
 ماژول ارزیابی هوش مصنوعی (اختیاری) فقط با ai.enabled=true فعال می‌شود؛
-با سرویس رایگانِ بدون کلید pollinations و قیمت روز طلا، سود خرید را
-برای استخراج طلا می‌سنجد (خریدار در تبریز است).
+با API سازگار با OpenAI در ai.base_url (پیش‌فرض Groq با مدل gpt-oss-120b و
+کلید ai.api_key از config.json) و قیمت روز طلا، سود خرید را برای استخراج
+طلا می‌سنجد (خریدار در تبریز است).
 
 اجرا: python3 divar_gold_monitor.py   یا   docker compose up -d --build
 """
@@ -53,7 +54,7 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
-    "ai": {"enabled": bool},
+    "ai": {"enabled": bool, "base_url": str, "api_key": str, "model": str},
     "jobs": list,
 }
 
@@ -278,8 +279,8 @@ def send_heartbeat(state):
 
 
 # --------------------------- ماژول هوش مصنوعی ---------------------------
-AI_URL = "https://text.pollinations.ai/openai"  # سرویس رایگان و بدون کلید
-AI_MIN_INTERVAL = 46.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — سقف رایگان: ۱ پاسخ در ۴۵ ثانیه برای هر IP
+AI_COMPLETIONS_PATH = "/chat/completions"  # به انتهای ai.base_url چسبیده می‌شود
+AI_MIN_INTERVAL = 8.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — زیر سقف رایگان Groq برای gpt-oss-120b: ۳۰ درخواست در دقیقه
 _ai_last_call = [0.0]
 AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
 GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
@@ -344,7 +345,8 @@ def fetch_ad_description(token):
 def ai_evaluate(ad):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
-    سرویس pollinations رایگان و بدون کلید است. خروجی: {"buy", "score",
+    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_key)
+    و با هدر Bearer صدا زده می‌شود. خروجی: {"buy", "score",
     "reason"} یا None. None یعنی ماژول خاموش است یا AI خطا داد — در هر دو
     حالت مثل قبل اعلان ارسال می‌شود (fail-open) تا هیچ فرصتی از دست نرود."""
     if not CFG["ai"]["enabled"]:
@@ -357,12 +359,17 @@ def ai_evaluate(ad):
         title=ad["title"], price=ad["price"], city=ad["city"] or "—",
         description=(fetch_ad_description(ad["token"]) or "—")[:2000],
         gold_price=gold_price_line())
-    status, text = http(AI_URL,
-        {"model": "openai", "temperature": 0.2,
+    ai = CFG["ai"]
+    status, text = http(ai["base_url"].rstrip("/") + AI_COMPLETIONS_PATH,
+        {"model": ai["model"], "temperature": 0.2,
+         "reasoning_effort": "low",       # gpt-oss مدل استدلالی است؛ low = پاسخ سریع‌تر و کم‌مصرف‌تر
+         "max_completion_tokens": 2048,   # استدلال + پاسخ JSON در ۲۰۴۸ توکن جا می‌گیرد
          "response_format": {"type": "json_object"},
-         "messages": [{"role": "user", "content": prompt}]})
+         "messages": [{"role": "user", "content": prompt}]},
+        extra_headers={"Authorization": "Bearer " + ai["api_key"]})
     if status != 200:
-        log("⚠ خطای سرویس AI (HTTP %s) — اعلان بدون ارزیابی ارسال می‌شود" % status)
+        log("⚠ خطای سرویس AI (HTTP %s: %s) — اعلان بدون ارزیابی ارسال می‌شود"
+            % (status, text[:120]))
         return None
     try:
         raw = json.loads(text)["choices"][0]["message"]["content"]
@@ -520,6 +527,11 @@ def load_config():
         raise SystemExit("⛔ scan.max_pages_per_job باید بین ۱ تا ۱۰ باشد")
     if cfg["notifications"]["heartbeat_hours"] < 0:
         raise SystemExit("⛔ notifications.heartbeat_hours باید ۰ یا بیشتر باشد")
+    ai = cfg["ai"]
+    if not ai["base_url"].startswith("http") or not ai["model"].strip():
+        raise SystemExit("⛔ ai.base_url باید با http شروع شود و ai.model خالی نباشد")
+    if ai["enabled"] and not ai["api_key"].strip():
+        raise SystemExit("⛔ با ai.enabled=true باید ai.api_key پر باشد")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")

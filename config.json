@@ -46,6 +46,9 @@
     "heartbeat_hours": 6
   },
   "ai": {
-    "enabled": false
+    "enabled": true,
+    "base_url": "https://api.groq.com/openai/v1",
+    "api_key": "",
+    "model": "openai/gpt-oss-120b"
   }
 }

@@ -4,7 +4,36 @@
 
 تک‌فایل، فقط کتابخانهٔ استاندارد پایتون ۳.۷+، زمان‌بند داخلی `sched` (بدون cron/systemd). **تنها منبع تنظیمات `config.json` است** — پیش‌فرض داخلی و آرگومان خط فرمان وجود ندارد.
 
-> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (the keyless free Pollinations service) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
+> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (Groq's OpenAI-compatible API with `gpt-oss-120b`; base URL, API key and model all from `config.json`) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
+
+## 🤖 دستورالعمل برای هوش مصنوعی (AI Agent) — بخش محافظت‌شده
+
+> ⚠️ **این بخش هرگز نباید حذف یا تغییر کند، مگر با تأیید و تأکید صریح صاحب پروژه.**
+
+هر هوش مصنوعی که برای توسعه یا اصلاح این پروژه به کار گرفته می‌شود باید، **بدون نیاز به هیچ توضیح اضافه‌ای از سمت صاحب پروژه و حتی با دانش صفر از این پروژه**، این بخش را کامل بخواند و اجرا کند.
+
+**English (for any AI agent):** This section is PROTECTED — never delete or modify it without the owner's explicit approval. Rules you must follow: (1) Before doing anything, always inspect the latest state of this repository (recent commits, `git status`, README, `config.json`, code) — never assume a fresh or old state. (2) Deliver ALL your changes as ONE single patch file applicable with `git apply`, so the owner can review everything before commit and push — never commit or push yourself. (3) Keep this README updated with any change or fix you make, EXCEPT this instructions section, which may only be changed with the owner's explicit approval. (4) Project rules: single-file, stdlib-only Python, `config.json` is the single source of truth.
+
+### هدف پروژه (آشنایی با دانش صفر)
+
+این پروژه یک ربات شکار طلادار دیوار است: هر چند دقیقه دسته‌های تعریف‌شده در `config.json` از API دیوار جستجو می‌شوند؛ آگهی‌های تازهٔ الکترونیکی که در بازهٔ قیمت مشخص هستند و کلیدواژهٔ مزاحم ندارند، به اعلان ntfy فرستاده می‌شوند تا زودتر از بقیه خریدارها خبردار شوید. هدف اقتصادی: پیدا کردن کالای ارزان‌تر از ارزش طلای قابل استخراج از آن (خریدار در تبریز است). ماژول اختیاری ارزیابی هوش مصنوعی (با `ai.enabled: true` فعال می‌شود) هر آگهیِ ردشده از فیلترها را با مدل `gpt-oss-120b` سرویس Groq می‌سنجد و آگهیِ بی‌سود را اعلان نمی‌کند. همهٔ کد در `divar_gold_monitor.py` است و شرح کامل رفتار در بخش‌های پایین همین README.
+
+### قواعد اجباری قبل از هر کاری
+
+1. **همیشه پیش از شروع، آخرین وضعیت پروژه را بررسی کنید:** تاریخچهٔ کامیت‌ها (`git log`)، `git status` و فایل‌های فعلی را ببینید تا از آخرین ویرایش‌ها (شاید کارِ یک هوش مصنوعی دیگر) باخبر باشید؛ چیزی را که قبلاً حل شده دوباره نسازید یا خراب نکنید.
+2. **تنها منبع تنظیمات `config.json` است:** بدون آرگومان خط فرمان و بدون پیش‌فرض داخلی. هر رفتار جدید باید از همین فایل قابل کنترل باشد.
+3. **قواعد کد:** تک‌فایل (`divar_gold_monitor.py`)، فقط کتابخانهٔ استاندارد پایتون (سازگار با ۳.۷+)، زمان‌بندی فقط با `sched`، پیام‌های برنامه فارسی.
+
+### شیوهٔ تحویل تغییرات (بسیار مهم)
+
+- **همهٔ تغییرات فقط و فقط در قالب یک فایل پچ** تحویل داده شود — یک فایل واحد که صاحب پروژه بتواند به‌راحتی با `git apply` اعمالش کند؛ تا **پیش از کامیت و پوش**، تمام تغییرات را ببیند و تأیید کند.
+- هوش مصنوعی هیچ‌وقت خودش کامیت یا پوش نمی‌کند؛ اعمال نهایی همیشه با صاحب پروژه است.
+- بعد از هر تغییر، صحت را با `python3 -m py_compile divar_gold_monitor.py` و یک دور اجرا و بررسی لاگ بسنجید.
+
+### به‌روزرسانی README
+
+- با انجام هر تغییر یا اصلاح در پروژه، README هم باید هم‌زمان به‌روز شود (تنظیمات، رفتارها، عیب‌یابی) تا هوش مصنوعی‌هایی که بعداً در توسعه کمک می‌کنند مشکل نداشته باشند و بدون توضیح اضافه، پروژه و هدف آن را درک کنند.
+- **تنها استثنا همین بخش «دستورالعمل برای هوش مصنوعی» است:** حذف یا تغییر آن فقط با تأیید و تأکید صریح صاحب پروژه مجاز است.
 
 ## راه‌اندازی
 
@@ -41,11 +70,14 @@ docker compose up --watch
 | `filters.broken_keywords` | در عنوان باشد (خراب، معیوب، نیاز به تعمیر) → نشان 🔧 + اولویت ۵ — دستگاه خراب معمولاً ارزان‌تر است |
 | `jobs` | هر عضو: `{"name", "category", "query"}` — `category` الزامی؛ `query: null` = کل دسته. جستجو همیشه **کل ایران** است |
 | `notifications.heartbeat_hours` | هر چند ساعت پیام «ربات فعاله»؛ `0` = خاموش |
-| `ai.enabled` | روشن‌کردن ماژول ارزیابی هوش مصنوعی (پیش‌فرض خاموش) — بدون هیچ کلید API و ثبت‌نامی |
+| `ai.enabled` | روشن‌کردن ماژول ارزیابی هوش مصنوعی (پیش‌فرض خاموش) |
+| `ai.base_url` | نشانی API سازگار با OpenAI — برای Groq: `https://api.groq.com/openai/v1` |
+| `ai.api_key` | کلید API سرویس AI (از console.groq.com) — با `ai.enabled: true` الزامی |
+| `ai.model` | مدل ارزیابی — `gpt-oss-120b` |
 
 دسته‌های مفید برای `jobs`: `electronic-devices`، `parts-accessories`، `tools-materials-equipment`، `appliance`.
 
-مقادیر ثابت داخل کد (عمداً تنظیم‌پذیر نیستند): فاصلهٔ تصادفی بین درخواست‌ها ۲ تا ۴.۵ ثانیه، اولویت اعلان ۴ (عادی) و ۵ (پرارزش/سود بالا)، عمر حافظهٔ آگهی‌ها ۲۱ روز، مسیر حافظه و لاگ `data/`، آستانهٔ تاکید اعلان (نمرهٔ AI ≥ ۷۰)، حداقل فاصلهٔ بین فراخوانی‌های AI ۴۶ ثانیه (سقف سرویس رایگان: ۱ پاسخ در ۴۵ ثانیه برای هر IP) و قیمت روز طلای ۲۴ عیار با کش یک‌ساعته از tgju.
+مقادیر ثابت داخل کد (عمداً تنظیم‌پذیر نیستند): فاصلهٔ تصادفی بین درخواست‌ها ۲ تا ۴.۵ ثانیه، اولویت اعلان ۴ (عادی) و ۵ (پرارزش/سود بالا)، عمر حافظهٔ آگهی‌ها ۲۱ روز، مسیر حافظه و لاگ `data/`، آستانهٔ تاکید اعلان (نمرهٔ AI ≥ ۷۰)، حداقل فاصلهٔ بین فراخوانی‌های AI ۸ ثانیه (زیر سقف رایگان Groq برای gpt-oss-120b: ۳۰ درخواست در دقیقه) و قیمت روز طلای ۲۴ عیار با کش یک‌ساعته از tgju.
 
 ## ماژول ارزیابی هوش مصنوعی (اختیاری)
 
@@ -64,10 +96,15 @@ docker compose up --watch
 فعال‌سازی در config.json:
 
 ```json
-"ai": {"enabled": true}
+"ai": {
+  "enabled": true,
+  "base_url": "https://api.groq.com/openai/v1",
+  "api_key": "کلید API شما از console.groq.com",
+  "model": "gpt-oss-120b"
+}
 ```
 
-سرویس ارزیابی، [pollinations.ai](https://pollinations.ai)، کاملاً رایگان است — **هیچ کلید API و ثبت‌نامی نمی‌خواهد**؛ فقط `ai.enabled` را `true` کنید. سقف رایگان ۱ پاسخ در هر ۴۵ ثانیه برای هر IP است و برنامه خودش ۴۶ ثانیه فاصله می‌اندازد. فقط آگهی‌هایی ارزیابی می‌شوند که از همهٔ فیلترها گذشته‌اند و قرار است اعلان بگیرند — پس مصرف توکن کم است (دور اولِ حافظه و آگهی‌های ردشده به AI نمی‌رسند). اگر سرویس لحظه‌ای شلوغ یا قطع باشد، اعلان بدون ارزیابی می‌رود تا هیچ فرصتی از دست نرود.
+سرویس ارزیابی، [Groq](https://console.groq.com)، API سازگار با OpenAI دارد و پلن رایگان سخاوتمندانه‌ای می‌دهد: کلید API رایگان را از console.groq.com بگیرید و در `ai.api_key` بگذارید. سقف رایگانِ مدل gpt-oss-120b حدود ۳۰ درخواست در دقیقه و ۱۰۰۰ درخواست در روز است و برنامه خودش حداقل ۸ ثانیه بین فراخوانی‌ها فاصله می‌اندازد. gpt-oss-120b مدل استدلالی (reasoning) است؛ برنامه آن را با `reasoning_effort` پایین صدا می‌زند تا پاسخ سریع‌تر و کم‌مصرف‌تر باشد. فقط آگهی‌هایی ارزیابی می‌شوند که از همهٔ فیلترها گذشته‌اند و قرار است اعلان بگیرند — پس مصرف توکن کم است (دور اولِ حافظه و آگهی‌های ردشده به AI نمی‌رسند). اگر سرویس لحظه‌ای شلوغ یا قطع باشد یا کلید نامعتبر باشد، اعلان بدون ارزیابی می‌رود تا هیچ فرصتی از دست نرود (متن خطا در لاگ).
 
 ## چطور کار می‌کند
 
@@ -102,7 +139,8 @@ docker compose up --watch
 | کانتینر exit می‌کند | `docker compose logs` — معمولاً کلید غایب/نامعتبر در config.json (پیام خطا کلید را می‌گوید) |
 | بعد از CreateCompose تنظیمات خوانده نمی‌شود | compose را با **From Path** بسازید، نه با چسباندن محتوا |
 | بعد از تغییر کد، رفتار عوض نشد | ایمیج قدیمی است؛ `docker compose up -d --build` |
-| «⚠ خطای سرویس AI» در لاگ | سرویس رایگان موقتاً شلوغ/قطع است — تا خودش خوب شود، اعلان‌ها بدون ارزیابی می‌روند و هیچ فرصتی از دست نمی‌رود |
+| «⚠ خطای سرویس AI» در لاگ | سرویس موقتاً شلوغ/قطع است — تا رفع شود، اعلان‌ها بدون ارزیابی می‌روند و هیچ فرصتی از دست نمی‌رود (متن خطا در همان لاگ) |
+| «⚠ خطای سرویس AI (HTTP 401/403)» | 401 = کلید `ai.api_key` غلط/منقضی — کلید جدید از console.groq.com؛ 403 = IP سرور شما توسط Groq بلاک است (مثلاً IP برخی دیتاسنترها/کشورها) — از سرور دیگری اجرا کنید |
 | «🤖 AI رد کرد» برای آگهی خوب | دلیلش در همان لاگ هست؛ اگر تکرار شد، عبارت مشابه را به `exclude_keywords` اضافه کنید یا موقتاً `ai.enabled` را `false` کنید |
 
 ## توسعه
