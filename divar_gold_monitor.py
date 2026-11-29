@@ -9,9 +9,9 @@
 تنها منبع تنظیمات: config.json (الزامی) — پیش‌فرض داخلی و آرگومان خط فرمان
 وجود ندارد. فقط کتابخانهٔ استاندارد پایتون ۳.۷+.
 
-ماژول ارزیابی هوش مصنوعی (اختیاری: Pollinations بدون کلید / Groq /
-Gemini با سهمیهٔ رایگان) فقط با ai.enabled=true فعال می‌شود؛ با قیمت روز
-طلا سودمندی خرید را برای استخراج طلا می‌سنجد (خریدار در تبریز است).
+ماژول ارزیابی هوش مصنوعی (اختیاری) فقط با ai.enabled=true فعال می‌شود؛
+با سرویس رایگانِ بدون کلید pollinations و قیمت روز طلا، سود خرید را
+برای استخراج طلا می‌سنجد (خریدار در تبریز است).
 
 اجرا: python3 divar_gold_monitor.py   یا   docker compose up -d --build
 """
@@ -53,7 +53,7 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
-    "ai": {"enabled": bool, "provider": str, "api_key": str},
+    "ai": {"enabled": bool},
     "jobs": list,
 }
 
@@ -278,10 +278,8 @@ def send_heartbeat(state):
 
 
 # --------------------------- ماژول هوش مصنوعی ---------------------------
-AI_MODELS = {"pollinations": "openai", "groq": "llama-3.3-70b-versatile",
-             "gemini": "gemini-3.5-flash-lite"}
-AI_MIN_INTERVAL = {"pollinations": 46.0, "groq": 4.0, "gemini": 4.0}
-# حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — pollinationsِ بدون کلید: سقف ۱ پاسخ در ۴۵ ثانیه برای هر IP
+AI_URL = "https://text.pollinations.ai/openai"  # سرویس رایگان و بدون کلید
+AI_MIN_INTERVAL = 46.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — سقف رایگان: ۱ پاسخ در ۴۵ ثانیه برای هر IP
 _ai_last_call = [0.0]
 AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
 GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
@@ -346,13 +344,12 @@ def fetch_ad_description(token):
 def ai_evaluate(ad):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
-    خروجی: {"buy", "score", "reason}" یا None. None یعنی ماژول خاموش است یا
-    AI خطا داد — در هر دو حالت مثل قبل اعلان ارسال می‌شود (fail-open) تا
-    هیچ فرصتی از دست نرود."""
-    cfg = CFG["ai"]
-    if not cfg["enabled"]:
+    سرویس pollinations رایگان و بدون کلید است. خروجی: {"buy", "score",
+    "reason"} یا None. None یعنی ماژول خاموش است یا AI خطا داد — در هر دو
+    حالت مثل قبل اعلان ارسال می‌شود (fail-open) تا هیچ فرصتی از دست نرود."""
+    if not CFG["ai"]["enabled"]:
         return None
-    wait = AI_MIN_INTERVAL[cfg["provider"]] - (time.time() - _ai_last_call[0])
+    wait = AI_MIN_INTERVAL - (time.time() - _ai_last_call[0])
     if wait > 0:
         time.sleep(wait)
     _ai_last_call[0] = time.time()
@@ -360,43 +357,18 @@ def ai_evaluate(ad):
         title=ad["title"], price=ad["price"], city=ad["city"] or "—",
         description=(fetch_ad_description(ad["token"]) or "—")[:2000],
         gold_price=gold_price_line())
-    if cfg["provider"] == "gemini":
-        status, text = http(
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            + AI_MODELS["gemini"] + ":generateContent",
-            {"contents": [{"parts": [{"text": prompt}]}],
-             "generationConfig": {"temperature": 0.2,
-                                  "responseMimeType": "application/json"}},
-            extra_headers={"x-goog-api-key": cfg["api_key"]})
-        if status != 200:
-            log("⚠ خطای Gemini (HTTP %s) — اعلان بدون ارزیابی AI ارسال می‌شود" % status)
-            return None
-        try:
-            raw = json.loads(text)["candidates"][0]["content"]["parts"][0]["text"]
-        except (ValueError, KeyError, IndexError):
-            log("⚠ پاسخ نامعتبر Gemini — اعلان بدون ارزیابی AI ارسال می‌شود")
-            return None
-    else:
-        if cfg["provider"] == "pollinations":  # رایگان و بدون کلید
-            url, headers = "https://text.pollinations.ai/openai", None
-        else:  # groq
-            url, headers = ("https://api.groq.com/openai/v1/chat/completions",
-                            {"Authorization": "Bearer " + cfg["api_key"]})
-        status, text = http(url,
-            {"model": AI_MODELS[cfg["provider"]], "temperature": 0.2,
-             "response_format": {"type": "json_object"},
-             "messages": [{"role": "user", "content": prompt}]},
-            extra_headers=headers)
-        if status != 200:
-            log("⚠ خطای %s (HTTP %s) — اعلان بدون ارزیابی AI ارسال می‌شود"
-                % (cfg["provider"], status))
-            return None
-        try:
-            raw = json.loads(text)["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError):
-            log("⚠ پاسخ نامعتبر %s — اعلان بدون ارزیابی AI ارسال می‌شود"
-                % cfg["provider"])
-            return None
+    status, text = http(AI_URL,
+        {"model": "openai", "temperature": 0.2,
+         "response_format": {"type": "json_object"},
+         "messages": [{"role": "user", "content": prompt}]})
+    if status != 200:
+        log("⚠ خطای سرویس AI (HTTP %s) — اعلان بدون ارزیابی ارسال می‌شود" % status)
+        return None
+    try:
+        raw = json.loads(text)["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError):
+        log("⚠ پاسخ نامعتبر سرویس AI — اعلان بدون ارزیابی ارسال می‌شود")
+        return None
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
         log("⚠ خروجی JSON از AI برداشته نشد — اعلان بدون ارزیابی AI ارسال می‌شود")
@@ -548,11 +520,6 @@ def load_config():
         raise SystemExit("⛔ scan.max_pages_per_job باید بین ۱ تا ۱۰ باشد")
     if cfg["notifications"]["heartbeat_hours"] < 0:
         raise SystemExit("⛔ notifications.heartbeat_hours باید ۰ یا بیشتر باشد")
-    if cfg["ai"]["enabled"]:
-        if cfg["ai"]["provider"] not in AI_MODELS:
-            raise SystemExit("⛔ ai.provider باید pollinations، groq یا gemini باشد")
-        if cfg["ai"]["provider"] != "pollinations" and not cfg["ai"]["api_key"].strip():
-            raise SystemExit("⛔ برای gemini/groq وقتی ai.enabled روشن است، ai.api_key الزامی است")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")

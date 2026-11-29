@@ -46,8 +46,6 @@
     "heartbeat_hours": 6
   },
   "ai": {
-    "enabled": false,
-    "provider": "pollinations",
-    "api_key": ""
+    "enabled": false
   }
 }
