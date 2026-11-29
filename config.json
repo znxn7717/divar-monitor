@@ -6,12 +6,10 @@
   },
   "scan": {
     "interval_seconds": 120,
-    "city_ids": ["891"],
     "price_min_toman": 110000,
     "price_max_toman": 2000000,
     "max_ad_age_minutes": 60,
-    "max_pages_per_job": 3,
-    "request_jitter_seconds": [2.0, 4.5]
+    "max_pages_per_job": 3
   },
   "filters": {
     "exclude_keywords": [
@@ -29,9 +27,9 @@
       "هارد", "ssd", "گرافیک", "گوشی", "موبایل", "آیفون", "سامسونگ",
       "شیائومی", "تبلت", "آیپد", "لپتاپ", "پلیاستیشن", "ps3", "ps4",
       "ps5", "xbox", "ایکسباکس", "کنسول", "نینتندو", "playstation",
-            "nintendo", "مودم", "روتر",
-      "سوئیچ", "مداربسته", "دوربین", "تلویزیون", "مانیتور", "پروژکتور",
-      "پرینتر", "plc", "پیالسی", "اینورتر", "کنتاکتور", "آسانسور"
+      "nintendo", "مودم", "روتر", "سوئیچ", "مداربسته", "دوربین",
+      "تلویزیون", "مانیتور", "پروژکتور", "پرینتر", "plc", "پیالسی",
+      "اینورتر", "کنتاکتور", "آسانسور"
     ]
   },
   "jobs": [
@@ -42,13 +40,6 @@
     { "name": "ماژول صنعتی", "category": "tools-materials-equipment", "query": "ماژول" }
   ],
   "notifications": {
-    "heartbeat_hours": 6,
-    "priority_normal": 4,
-    "priority_high_value": 5
-  },
-  "storage": {
-    "state_file": "data/seen_ads.json",
-    "log_file": "data/divar_monitor.log",
-    "seen_ttl_days": 21
+    "heartbeat_hours": 6
   }
 }
