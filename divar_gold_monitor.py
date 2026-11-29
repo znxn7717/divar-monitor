@@ -10,7 +10,7 @@
 وجود ندارد. فقط کتابخانهٔ استاندارد پایتون ۳.۷+.
 
 ماژول ارزیابی هوش مصنوعی (اختیاری) فقط با ai.enabled=true فعال می‌شود؛
-با API سازگار با OpenAI در ai.base_url (پیش‌فرض Groq با مدل gpt-oss-120b و
+با API سازگار با OpenAI در ai.base_url (پیش‌فرض Groq با مدل openai/gpt-oss-120b و
 کلید ai.api_key از config.json) و قیمت روز طلا، سود خرید را برای استخراج
 طلا می‌سنجد (خریدار در تبریز است).
 
@@ -280,7 +280,7 @@ def send_heartbeat(state):
 
 # --------------------------- ماژول هوش مصنوعی ---------------------------
 AI_COMPLETIONS_PATH = "/chat/completions"  # به انتهای ai.base_url چسبیده می‌شود
-AI_MIN_INTERVAL = 8.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — زیر سقف رایگان Groq برای gpt-oss-120b: ۳۰ درخواست در دقیقه
+AI_MIN_INTERVAL = 8.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — زیر سقف رایگان Groq برای openai/gpt-oss-120b: ۳۰ درخواست در دقیقه
 _ai_last_call = [0.0]
 AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
 GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
@@ -413,10 +413,21 @@ def consider_ad(ad, state):
     verdict = ai_evaluate(ad)
     if verdict is not None and not verdict["buy"]:
         state["seen"][token] = time.time()
-        log("🤖 AI رد کرد: %s | %s" % (ad["title"], verdict["reason"] or "به‌صرفه نیست"))
+        log("🤖 AI رد کرد (%d/100): %s | %s تومان | https://divar.ir/v/%s | %s"
+            % (verdict["score"], ad["title"], format(ad["price"], ","),
+               token, verdict["reason"] or "به‌صرفه نیست"))
         return False
     if not notify_ad(ad, verdict):
         return False
+    # هر تصمیم با قیمت و لینک آگهی در لاگ می‌ماند تا بعداً بتوان پرامپت را
+    # بر اساس تصمیم‌های واقعی مدل تحلیل و اصلاح کرد
+    if verdict is not None:
+        log("🤖 AI پذیرفت (%d/100): %s | %s تومان | https://divar.ir/v/%s | %s"
+            % (verdict["score"], ad["title"], format(ad["price"], ","),
+               token, verdict["reason"] or "—"))
+    else:
+        log("✉️ اعلان: %s | %s تومان | https://divar.ir/v/%s"
+            % (ad["title"], format(ad["price"], ","), token))
     state["stats"]["notified"] += 1
     state["seen"][token] = time.time()
     return True
@@ -428,6 +439,8 @@ def run_cycle(state):
     stats = {"new": 0, "sent": 0}
     blocked = False
     was_first = not state["first_run_done"]
+    if CFG["ai"]["enabled"] and not was_first:
+        log("🥇 %s" % gold_price_line())  # قیمت مبنای تصمیم‌های AI در این دوره
 
     for job in CFG["jobs"]:
         name = job.get("name") or job["category"]
