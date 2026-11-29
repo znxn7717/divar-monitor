@@ -43,10 +43,11 @@ LOG_MAX_BYTES = 5 * 1024 * 1024  # چرخش لاگ در ۵ مگابایت
 # ساختار الزامی config.json — کلید غایب یا با نوع اشتباه = توقف با پیام روشن
 CONFIG_SPEC = {
     "ntfy": {"server": str, "topic": str, "relay_enabled": bool},
-    "scan": {"interval_seconds": int, "price_min_toman": int,
+    "scan": {"interval_seconds": int, "city_ids": list, "price_min_toman": int,
              "price_max_toman": int, "max_ad_age_minutes": int,
              "max_pages_per_job": int},
-    "filters": {"exclude_keywords": list, "high_value_keywords": list},
+    "filters": {"exclude_keywords": list, "high_value_keywords": list,
+                "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
     "jobs": list,
 }
@@ -139,8 +140,9 @@ def search_ads(job, last_post_date=None):
     search_data = {"form_data": {"data": form_data}}
     if job.get("query"):
         search_data["query"] = job["query"]
-    # بدون city_ids = کل ایران (با آزمون واقعی روی API تأیید شده)
     payload = {"search_data": search_data}
+    if CFG["scan"]["city_ids"]:
+        payload["city_ids"] = CFG["scan"]["city_ids"]  # لیست خالی = کل ایران
     if last_post_date:
         payload["pagination_data"] = {
             "@type": "type.googleapis.com/post_list.PaginationData",
@@ -236,7 +238,8 @@ def send_notification(title, message, priority=4, click="", icon="", tags=()):
 def notify_ad(ad):
     """اعلان یک آگهی؛ True اگر اعلان رسید."""
     high = keyword_hit(ad["title"], CFG["filters"]["high_value_keywords"])
-    title = ("⭐ " if high else "") + ad["title"]
+    broken = keyword_hit(ad["title"], CFG["filters"]["broken_keywords"])
+    title = ("⭐ " if high else "") + ("🔧 " if broken else "") + ad["title"]
     if ad["price"]:
         title += " | {:,} تومان".format(ad["price"])
     lines = ["📍 " + (ad["city"] or "—")]
@@ -245,7 +248,7 @@ def notify_ad(ad):
     lines.append("🔗 https://divar.ir/v/" + ad["token"])
     return send_notification(
         title, "\n".join(lines),
-        priority=5 if high else 4,
+        priority=5 if (high or broken) else 4,
         click="https://divar.ir/v/" + ad["token"],
         icon=ad["image"],
         tags=("fire", "moneybag") if high else ("shopping_cart",))
