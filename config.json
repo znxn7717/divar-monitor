@@ -8,7 +8,7 @@
     "interval_seconds": 120,
     "city_ids": [],
     "price_min_toman": 110000,
-    "price_max_toman": 2000000,
+    "price_max_toman": 1000000,
     "max_ad_age_minutes": 60,
     "max_pages_per_job": 3
   },
@@ -44,5 +44,10 @@
   ],
   "notifications": {
     "heartbeat_hours": 6
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "pollinations",
+    "api_key": ""
   }
 }

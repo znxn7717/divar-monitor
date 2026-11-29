@@ -4,7 +4,7 @@
 
 تک‌فایل، فقط کتابخانهٔ استاندارد پایتون ۳.۷+، زمان‌بند داخلی `sched` (بدون cron/systemd). **تنها منبع تنظیمات `config.json` است** — پیش‌فرض داخلی و آرگومان خط فرمان وجود ندارد.
 
-> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. Rest of this file is Persian.
+> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (keyless Pollinations by default, or Groq/Gemini free tiers) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
 
 ## راه‌اندازی
 
@@ -41,10 +41,41 @@ docker compose up --watch
 | `filters.broken_keywords` | در عنوان باشد (خراب، معیوب، نیاز به تعمیر) → نشان 🔧 + اولویت ۵ — دستگاه خراب معمولاً ارزان‌تر است |
 | `jobs` | هر عضو: `{"name", "category", "query"}` — `category` الزامی؛ `query: null` = کل دسته. جستجو همیشه **کل ایران** است |
 | `notifications.heartbeat_hours` | هر چند ساعت پیام «ربات فعاله»؛ `0` = خاموش |
+| `ai.enabled` | روشن‌کردن ماژول ارزیابی هوش مصنوعی (پیش‌فرض خاموش) |
+| `ai.provider` | `pollinations` (پیش‌فرض، بدون کلید)، `groq` یا `gemini` |
+| `ai.api_key` | کلید رایگان API — فقط برای groq/gemini الزامی است |
 
 دسته‌های مفید برای `jobs`: `electronic-devices`، `parts-accessories`، `tools-materials-equipment`، `appliance`.
 
-مقادیر ثابت داخل کد (عمداً تنظیم‌پذیر نیستند): فاصلهٔ تصادفی بین درخواست‌ها ۲ تا ۴.۵ ثانیه، اولویت اعلان ۴ (عادی) و ۵ (پرارزش)، عمر حافظهٔ آگهی‌ها ۲۱ روز، مسیر حافظه و لاگ `data/`.
+مقادیر ثابت داخل کد (عمداً تنظیم‌پذیر نیستند): فاصلهٔ تصادفی بین درخواست‌ها ۲ تا ۴.۵ ثانیه، اولویت اعلان ۴ (عادی) و ۵ (پرارزش/سود بالا)، عمر حافظهٔ آگهی‌ها ۲۱ روز، مسیر حافظه و لاگ `data/`، مدل‌های AI، حداقل فاصلهٔ بین فراخوانی‌های AI (pollinations ۴۶ ثانیه، groq/gemini ۴ ثانیه)، آستانهٔ تاکید اعلان (نمرهٔ AI ≥ ۷۰) و قیمت روز طلای ۲۴ عیار با کش یک‌ساعته از tgju.
+
+## ماژول ارزیابی هوش مصنوعی (اختیاری)
+
+فیلترهای کلیدواژه فقط عنوان را می‌بینند؛ این ماژول با یک مدل زبانی سود خرید را برای استخراج طلا می‌سنجد: توضیحات کامل آگهی از خود دیوار گرفته می‌شود و همراه قیمت روز طلا برای خریدارِ تبریز به AI فرستاده می‌شود. اگر به‌صرفه نباشد اعلان ارسال نمی‌شود (فقط لاگ: «🤖 AI رد کرد: ... دلیل»). اگر AI خطا بدهد (سهمیه تمام، قطعی)، اعلان مثل حالت عادی ارسال می‌شود تا هیچ فرصتی از دست نرود. نظر AI هم در اعلان می‌آید: «🤖 ارزیابی: ۷۵/۱۰۰ — ...» و سودِ بالا (نمرهٔ ≥ ۷۰) اعلان را با تاکید می‌فرستد: اولویت اضطراری ۵ و نشان 💰.
+
+معیارهای ارزیابی (ثابت داخل پرامپت):
+
+- **سنجش سود:** سود = ارزش طلای قابل استخراج (خالص ۲۴ عیار، با قیمت روز) منهای قیمت آگهی؛ آگهیِ بی‌سود رد می‌شود و نمره (score) با نسبت سود بالا و پایین می‌رود — هرچه نسبت بیشتر بهتر، مثلاً دو برابر خیلی بهتر از ۱.۲ برابر.
+- **اعلان با تاکید:** نمرهٔ AI ≥ ۷۰ (سود بالا) → اعلان با اولویت اضطراری ۵ و نشان 💰.
+- **طلادارترها:** دوربین دیجیتال، موبایل، هارد کامپیوتر، پروژکتور، مادربرد، پردازنده، رم، کارت گرافیک، برد صنعتی.
+- دستگاه **اصل ژاپن/اروپا** ارزش بیشتری دارد؛ ساخت چین/هند کم‌ارزش‌تر است.
+- **تبریز بهترین شهر است** (خریدار همان‌جاست، بدون هزینه ارسال)؛ شهرهای دورتر سود را کم می‌کنند.
+- دستگاه خراب/معیوب اشکالی ندارد — معمولاً ارزان‌تر است.
+- قیمت طلای خالص (**فقط ۲۴ عیار** — طلای استخراج‌شده خالص است) هر ساعت از tgju به‌روز می‌شود؛ اگر در دسترس نباشد مدل از دانش خودش تخمین می‌زند.
+
+فعال‌سازی در config.json:
+
+```json
+"ai": {"enabled": true, "provider": "pollinations", "api_key": ""}
+```
+
+سرویس‌ها (هر سه رایگان):
+
+- **pollinations** (پیش‌فرض) — **هیچ کلیدی نمی‌خواهد**؛ فقط `ai.enabled` را `true` کنید. سقف رایگان: ۱ پاسخ در هر ۴۵ ثانیه برای هر IP (برنامه خودش ۴۶ ثانیه فاصله می‌اندازد)؛ اگر لحظه‌ای شلوغ/قطع باشد خطای موقت می‌دهد و اعلان بدون ارزیابی می‌رود — چند دقیقه بعد خودش خوب می‌شود.
+- **groq** — از [console.groq.com/keys](https://console.groq.com/keys) (فقط ایمیل می‌خواهد)؛ سریع و معمولاً از سرور داخل ایران هم در دسترس است.
+- **gemini** — از [aistudio.google.com/apikey](https://aistudio.google.com/apikey)؛ سهمیهٔ رایگان روزانه. نکته: سرویس‌های گوگل از IP ایران معمولاً در دسترس نیستند.
+
+هر سه رایگان‌اند؛ برنامه بین فراخوانی‌های AI فاصله می‌اندازد (pollinations ۴۶ و groq/gemini ۴ ثانیه) و فقط آگهی‌هایی را ارزیابی می‌کند که از همهٔ فیلترها گذشته‌اند و قرار است اعلان بگیرند — پس مصرف توکن کم است (دور اولِ حافظه و آگهی‌های ردشده به AI نمی‌رسند).
 
 ## چطور کار می‌کند
 
@@ -54,6 +85,7 @@ docker compose up --watch
 - ۴۰۳/۴۲۹: فاصلهٔ دوره‌ها تا ۸ برابر زیاد می‌شود و بعد از موفقیت‌های پیاپی برمی‌گردد.
 - تطبیق کلیدواژه‌ها روی متن **بدون فاصله** است، پس «کا‌ور» (با نیم‌فاصله) و «سیم کارت» با هر فاصله‌گذاری‌ای گرفته می‌شوند؛ کلیدواژه‌های ≤ ۳ نویسه (مثل «رم») فقط به‌صورت کلمهٔ کامل.
 - عنوان دارای کلیدواژهٔ خرابی (`broken_keywords`: خراب، معیوب، تعمیر) → اعلان با نشان 🔧 و اولویت اضطراری می‌رسد.
+- با `ai.enabled` روشن: بعد از فیلترها، AI با قیمت روز طلا سود استخراج را می‌سنجد؛ بی‌سودها فقط لاگ می‌شوند و اعلان نمی‌گیرند. سود بالا (نمرهٔ ≥ ۷۰) → اعلان با تاکید (اولویت ۵ + 💰).
 - **پاک کردن حافظه / شروع از نو:** فایل `data/seen_ads.json` را حذف و ری‌استارت کنید (دور بعدی دوباره دور اول است).
 
 ## نکات فنی API دیوار (غیررسمی)
@@ -63,6 +95,7 @@ docker compose up --watch
 - فیلتر `price` و `sort` فقط وقتی اعمال می‌شوند که `category` در درخواست باشد — به همین دلیل همهٔ `jobs` دسته دارند.
 - زمان دقیق انتشار: `action_log.server_side_info.info.sort_date` (ISO-8601 UTC)؛ پشتیبان: زمان نسبی `bottom_description_text`.
 - صفحه‌بندی: `pagination.has_next_page` + `pagination.data.last_post_date`.
+- `GET https://api.divar.ir/v8/posts-v2/web/{token}` — جزئیات کامل آگهی (بخش DESCRIPTION)؛ فقط وقتی ماژول AI فعال است برای گرفتن توضیحات فراخوانی می‌شود.
 - هدرهای درخواست باید شبیه مرورگر باشند (ثابت `HTTP_HEADERS` در کد).
 
 ## عیب‌یابی
@@ -77,6 +110,9 @@ docker compose up --watch
 | کانتینر exit می‌کند | `docker compose logs` — معمولاً کلید غایب/نامعتبر در config.json (پیام خطا کلید را می‌گوید) |
 | بعد از CreateCompose تنظیمات خوانده نمی‌شود | compose را با **From Path** بسازید، نه با چسباندن محتوا |
 | بعد از تغییر کد، رفتار عوض نشد | ایمیج قدیمی است؛ `docker compose up -d --build` |
+| «⚠ خطای pollinations» در لاگ | سقف رایگان ۱ پاسخ در ۴۵ ثانیه برای هر IP است؛ برنامه خودش فاصله می‌اندازد ولی گاهی موقتاً خطا می‌دهد — اعلان بدون ارزیابی می‌رود. برای سرعت بیشتر `ai.provider` را `groq` بگذارید (کلید رایگان با ایمیل) |
+| «⚠ خطای Groq/Gemini» در لاگ | کلید نامعتبر، سهمیهٔ رایگان تمام شده یا قطعی شبکه — تا لحظهٔ رفع، اعلان‌ها بدون ارزیابی AI می‌روند |
+| «🤖 AI رد کرد» برای آگهی خوب | دلیلش در همان لاگ هست؛ اگر تکرار شد، عبارت مشابه را به `exclude_keywords` اضافه کنید یا موقتاً `ai.enabled` را `false` کنید |
 
 ## توسعه
 

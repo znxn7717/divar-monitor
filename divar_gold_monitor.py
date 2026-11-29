@@ -9,6 +9,10 @@
 تنها منبع تنظیمات: config.json (الزامی) — پیش‌فرض داخلی و آرگومان خط فرمان
 وجود ندارد. فقط کتابخانهٔ استاندارد پایتون ۳.۷+.
 
+ماژول ارزیابی هوش مصنوعی (اختیاری: Pollinations بدون کلید / Groq /
+Gemini با سهمیهٔ رایگان) فقط با ai.enabled=true فعال می‌شود؛ با قیمت روز
+طلا سودمندی خرید را برای استخراج طلا می‌سنجد (خریدار در تبریز است).
+
 اجرا: python3 divar_gold_monitor.py   یا   docker compose up -d --build
 """
 
@@ -49,6 +53,7 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
+    "ai": {"enabled": bool, "provider": str, "api_key": str},
     "jobs": list,
 }
 
@@ -108,9 +113,11 @@ def keyword_hit(title, keywords):
     return False
 
 
-def http(url, payload=None, timeout=30):
+def http(url, payload=None, timeout=30, extra_headers=None):
     """GET/POST با تا ۳ تلاش برای خطاهای شبکه‌ای. خروجی: (کد وضعیت, متن)."""
     headers = dict(HTTP_HEADERS)
+    if extra_headers:
+        headers.update(extra_headers)
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
@@ -235,23 +242,28 @@ def send_notification(title, message, priority=4, click="", icon="", tags=()):
     return status == 200
 
 
-def notify_ad(ad):
-    """اعلان یک آگهی؛ True اگر اعلان رسید."""
+def notify_ad(ad, ai_verdict=None):
+    """اعلان یک آگهی؛ True اگر اعلان رسید. سود بالا (نمرهٔ AI ≥ ۷۰) → تاکید."""
     high = keyword_hit(ad["title"], CFG["filters"]["high_value_keywords"])
     broken = keyword_hit(ad["title"], CFG["filters"]["broken_keywords"])
-    title = ("⭐ " if high else "") + ("🔧 " if broken else "") + ad["title"]
+    top = bool(ai_verdict and ai_verdict["score"] >= AI_TOP_SCORE)
+    title = (("⭐ " if high else "") + ("🔧 " if broken else "")
+             + ("💰 " if top else "") + ad["title"])
     if ad["price"]:
         title += " | {:,} تومان".format(ad["price"])
     lines = ["📍 " + (ad["city"] or "—")]
     if ad["age"] is not None:
         lines.append("🕐 {} دقیقه پیش".format(int(ad["age"])))
+    if ai_verdict:
+        lines.append("🤖 ارزیابی: {}/100 — {}".format(
+            ai_verdict["score"], ai_verdict["reason"] or "—"))
     lines.append("🔗 https://divar.ir/v/" + ad["token"])
     return send_notification(
         title, "\n".join(lines),
-        priority=5 if (high or broken) else 4,
+        priority=5 if (high or broken or top) else 4,
         click="https://divar.ir/v/" + ad["token"],
         icon=ad["image"],
-        tags=("fire", "moneybag") if high else ("shopping_cart",))
+        tags=("fire", "moneybag") if (high or top) else ("shopping_cart",))
 
 
 def send_heartbeat(state):
@@ -263,6 +275,141 @@ def send_heartbeat(state):
                              priority=3):
             state["last_heartbeat"] = time.time()
             save_state(state)
+
+
+# --------------------------- ماژول هوش مصنوعی ---------------------------
+AI_MODELS = {"pollinations": "openai", "groq": "llama-3.3-70b-versatile",
+             "gemini": "gemini-3.5-flash-lite"}
+AI_MIN_INTERVAL = {"pollinations": 46.0, "groq": 4.0, "gemini": 4.0}
+# حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — pollinationsِ بدون کلید: سقف ۱ پاسخ در ۴۵ ثانیه برای هر IP
+_ai_last_call = [0.0]
+AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
+GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
+_gold_cache = [0.0, ""]  # (زمان آخرین دریافت، خط پرامپت) — کش یک‌ساعته
+AI_PROMPT = """تو کارشناس خرید ضایعات الکترونیکی برای استخراج طلا هستی. خریدار در تبریز است. این آگهی دیوار را از نظر سود استخراج طلا ارزیابی کن:
+
+عنوان: {title}
+شهر: {city}
+قیمت: {price} تومان
+توضیحات آگهی:
+{description}
+
+{gold_price}
+
+معیارها:
+- طلای قابل استخراج را به گرم تخمین بزن — بعد از استخراج، طلا خالص (۲۴ عیار) است؛ دوربین دیجیتال، موبایل، هارد کامپیوتر، پروژکتور، مادربرد، پردازنده، رم، کارت گرافیک و برد صنعتی معمولاً طلادارترند.
+- دستگاه اصل ساخت ژاپن یا اروپا ارزش بیشتری دارد؛ ساخت چین/هند کم‌ارزش‌تر است.
+- آگهی تبریز بهترین است (خریدار همان‌جاست، هزینه ارسال ندارد)؛ شهرهای دورتر با هزینه ارسال سود را کم می‌کنند.
+- دستگاه خراب یا معیوب اشکالی ندارد — معمولاً ارزان‌تر و بهتر است.
+- قاب، گلس، شارژر، خدمات، نصب و کالای مجازی طلا ندارند.
+- سود = ارزش طلای قابل استخراج (با قیمت روز) منهای قیمت آگهی؛ buy فقط وقتی true که سود واقعی و قابل‌توجه باشد.
+- score با سود بالا و پایین می‌رود: هرچه ارزش طلا نسبت به قیمت آگهی بیشتر، نمرهٔ بالاتر — مثلاً دو برابر خیلی بهتر از ۱.۲ برابر است.
+
+فقط همین JSON را برگردان، هیچ متن دیگری ننویس:
+{{"buy": true, "score": 75, "reason": "یک جملهٔ کوتاه: گرم طلای تخمینی، ارزش تومانی و دلیل"}}
+"""
+
+
+def gold_price_line():
+    """قیمت روز طلای ۲۴ عیار (خالص — همان چیزی که بعد از استخراج می‌ماند) از
+    tgju با کش یک‌ساعته؛ در خطا یا قطعی، مدل از دانش خودش تخمین می‌زند."""
+    if time.time() - _gold_cache[0] < 3600:
+        return _gold_cache[1]
+    line = "قیمت روز طلا داده نشد — از دانش خودت تخمین بزن."
+    status, text = http(GOLD_PRICE_URL)
+    if status == 200:
+        try:
+            g24 = int(re.sub(r"\D", "", json.loads(text)["current"]["geram24"]["p"])) // 10
+            line = "قیمت روز طلای خالص (۲۴ عیار): هر گرم ≈ {:,} تومان".format(g24)
+        except (ValueError, KeyError, IndexError):
+            pass
+    _gold_cache[:] = [time.time(), line]
+    return line
+
+
+def fetch_ad_description(token):
+    """متن توضیحات کامل آگهی از صفحهٔ آگهی دیوار — برای ارزیابی دقیق‌تر AI."""
+    status, text = http("https://api.divar.ir/v8/posts-v2/web/" + token)
+    if status != 200:
+        return ""
+    try:
+        for section in json.loads(text).get("sections", []):
+            if section.get("section_name") == "DESCRIPTION":
+                for widget in section.get("widgets", []):
+                    if widget.get("widget_type") == "DESCRIPTION_ROW":
+                        return (widget.get("data") or {}).get("text") or ""
+    except ValueError:
+        pass
+    return ""
+
+
+def ai_evaluate(ad):
+    """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
+
+    خروجی: {"buy", "score", "reason}" یا None. None یعنی ماژول خاموش است یا
+    AI خطا داد — در هر دو حالت مثل قبل اعلان ارسال می‌شود (fail-open) تا
+    هیچ فرصتی از دست نرود."""
+    cfg = CFG["ai"]
+    if not cfg["enabled"]:
+        return None
+    wait = AI_MIN_INTERVAL[cfg["provider"]] - (time.time() - _ai_last_call[0])
+    if wait > 0:
+        time.sleep(wait)
+    _ai_last_call[0] = time.time()
+    prompt = AI_PROMPT.format(
+        title=ad["title"], price=ad["price"], city=ad["city"] or "—",
+        description=(fetch_ad_description(ad["token"]) or "—")[:2000],
+        gold_price=gold_price_line())
+    if cfg["provider"] == "gemini":
+        status, text = http(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + AI_MODELS["gemini"] + ":generateContent",
+            {"contents": [{"parts": [{"text": prompt}]}],
+             "generationConfig": {"temperature": 0.2,
+                                  "responseMimeType": "application/json"}},
+            extra_headers={"x-goog-api-key": cfg["api_key"]})
+        if status != 200:
+            log("⚠ خطای Gemini (HTTP %s) — اعلان بدون ارزیابی AI ارسال می‌شود" % status)
+            return None
+        try:
+            raw = json.loads(text)["candidates"][0]["content"]["parts"][0]["text"]
+        except (ValueError, KeyError, IndexError):
+            log("⚠ پاسخ نامعتبر Gemini — اعلان بدون ارزیابی AI ارسال می‌شود")
+            return None
+    else:
+        if cfg["provider"] == "pollinations":  # رایگان و بدون کلید
+            url, headers = "https://text.pollinations.ai/openai", None
+        else:  # groq
+            url, headers = ("https://api.groq.com/openai/v1/chat/completions",
+                            {"Authorization": "Bearer " + cfg["api_key"]})
+        status, text = http(url,
+            {"model": AI_MODELS[cfg["provider"]], "temperature": 0.2,
+             "response_format": {"type": "json_object"},
+             "messages": [{"role": "user", "content": prompt}]},
+            extra_headers=headers)
+        if status != 200:
+            log("⚠ خطای %s (HTTP %s) — اعلان بدون ارزیابی AI ارسال می‌شود"
+                % (cfg["provider"], status))
+            return None
+        try:
+            raw = json.loads(text)["choices"][0]["message"]["content"]
+        except (ValueError, KeyError, IndexError):
+            log("⚠ پاسخ نامعتبر %s — اعلان بدون ارزیابی AI ارسال می‌شود"
+                % cfg["provider"])
+            return None
+    m = re.search(r"\{.*\}", raw, re.S)
+    if not m:
+        log("⚠ خروجی JSON از AI برداشته نشد — اعلان بدون ارزیابی AI ارسال می‌شود")
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data.get("buy"), bool):
+        return None
+    return {"buy": data["buy"],
+            "score": data["score"] if isinstance(data.get("score"), int) else 0,
+            "reason": str(data.get("reason") or "")[:200]}
 
 
 # --------------------------- منطق اصلی ---------------------------
@@ -284,7 +431,12 @@ def consider_ad(ad, state):
     if not state["first_run_done"]:
         state["seen"][token] = time.time()  # دور اول: فقط پر کردن حافظه
         return False
-    if not notify_ad(ad):
+    verdict = ai_evaluate(ad)
+    if verdict is not None and not verdict["buy"]:
+        state["seen"][token] = time.time()
+        log("🤖 AI رد کرد: %s | %s" % (ad["title"], verdict["reason"] or "به‌صرفه نیست"))
+        return False
+    if not notify_ad(ad, verdict):
         return False
     state["stats"]["notified"] += 1
     state["seen"][token] = time.time()
@@ -396,6 +548,11 @@ def load_config():
         raise SystemExit("⛔ scan.max_pages_per_job باید بین ۱ تا ۱۰ باشد")
     if cfg["notifications"]["heartbeat_hours"] < 0:
         raise SystemExit("⛔ notifications.heartbeat_hours باید ۰ یا بیشتر باشد")
+    if cfg["ai"]["enabled"]:
+        if cfg["ai"]["provider"] not in AI_MODELS:
+            raise SystemExit("⛔ ai.provider باید pollinations، groq یا gemini باشد")
+        if cfg["ai"]["provider"] != "pollinations" and not cfg["ai"]["api_key"].strip():
+            raise SystemExit("⛔ برای gemini/groq وقتی ai.enabled روشن است، ai.api_key الزامی است")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")
