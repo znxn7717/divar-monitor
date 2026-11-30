@@ -11,8 +11,9 @@
 
 ماژول ارزیابی هوش مصنوعی (اختیاری) فقط با ai.enabled=true فعال می‌شود؛
 با API سازگار با OpenAI در ai.base_url (پیش‌فرض Groq با مدل openai/gpt-oss-120b و
-کلید ai.api_key از config.json) و قیمت روز طلا، سود خرید را برای استخراج
-طلا می‌سنجد (خریدار در تبریز است).
+کلیدهای ai.api_keys از config.json — فراخوانی‌ها به‌نوبت بین کلیدها پخش می‌شوند
+و هر کلید سهمیهٔ فراخوانی/توکن روزانهٔ خودش را دارد) و قیمت روز طلا، سود خرید
+را برای استخراج طلا می‌سنجد (خریدار در تبریز است).
 
 اجرا: python3 divar_gold_monitor.py   یا   docker compose up -d --build
 """
@@ -54,9 +55,9 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
-    "ai": {"enabled": bool, "base_url": str, "api_key": str, "model": str,
+    "ai": {"enabled": bool, "base_url": str, "api_keys": list, "model": str,
            "reasoning_effort": str, "max_completion_tokens": int,
-           "daily_call_limit": int},
+           "daily_call_limit": int, "daily_token_limit": int},
     "jobs": list,
 }
 
@@ -213,11 +214,15 @@ def search_ads(job, last_post_date=None):
 def load_state():
     try:
         with open(STATE_PATH, encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+        if isinstance(state, dict):
+            state.pop("ai_usage", None)  # ساختار قدیمی تک‌کلیدی — با ai_keys جایگزین شد
+            return state
     except (OSError, ValueError):
-        return {"seen": {}, "stats": {"notified": 0, "cycles": 0},
-                "first_run_done": False, "last_heartbeat": 0.0,
-                "ai_usage": {"date": "", "count": 0}}
+        pass
+    return {"seen": {}, "stats": {"notified": 0, "cycles": 0},
+            "first_run_done": False, "last_heartbeat": 0.0,
+            "ai_keys": {"date": "", "next": 0, "exhausted_logged": False, "keys": []}}
 
 
 def save_state(state):
@@ -276,8 +281,10 @@ def notify_ad(ad, ai_verdict=None):
     high = keyword_hit(ad["title"], CFG["filters"]["high_value_keywords"])
     broken = keyword_hit(ad["title"], CFG["filters"]["broken_keywords"])
     top = bool(ai_verdict and ai_verdict["score"] >= AI_TOP_SCORE)
-    title = (("⭐ " if high else "") + ("🔧 " if broken else "")
-             + ("💰 " if top else "") + ad["title"])
+    # 🤖 فقط وقتی این اعلان با نظر AI ساخته شده؛ اعلان‌های بدون ارزیابی
+    # (خطا یا اتمام سهمیهٔ همهٔ کلیدها) نشانگر AI ندارند تا قابل تشخیص باشند
+    title = (("🤖 " if ai_verdict else "") + ("⭐ " if high else "")
+             + ("🔧 " if broken else "") + ("💰 " if top else "") + ad["title"])
     if ad["price"]:
         title += " | {:,} تومان".format(ad["price"])
     lines = ["📍 " + (ad["city"] or "—")]
@@ -387,28 +394,68 @@ def fetch_ad_description(token):
     return ""
 
 
+def _ai_today_keys(state):
+    """state["ai_keys"] را با امروز و تعداد کلیدهای کانفیگ همگام می‌کند:
+    شمارندهٔ فراخوانی/توکن هر کلید در شبانه‌روز صفر می‌شود و فهرست به
+    اندازهٔ ai.api_keys بزرگ/کوچک می‌شود."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    n = len(CFG["ai"]["api_keys"])
+    ks = state.setdefault("ai_keys", {})
+    if ks.get("date") != today or not isinstance(ks.get("keys"), list):
+        ks.update({"date": today, "next": 0, "exhausted_logged": False,
+                   "keys": [{"calls": 0, "tokens": 0, "cooldown_until": 0.0}
+                            for _ in range(n)]})
+    while len(ks["keys"]) < n:
+        ks["keys"].append({"calls": 0, "tokens": 0, "cooldown_until": 0.0})
+    del ks["keys"][n:]
+    ks.setdefault("next", 0)
+    ks.setdefault("exhausted_logged", False)
+    return ks
+
+
+def _ai_completion(api_key, prompt, json_mode):
+    """یک فراخوانی به سرویس AI؛ خروجی: (کد وضعیت، متن پاسخ)."""
+    payload = {"model": CFG["ai"]["model"], "temperature": 0.2,
+               "reasoning_effort": CFG["ai"]["reasoning_effort"],
+               "max_completion_tokens": CFG["ai"]["max_completion_tokens"],
+               "messages": [{"role": "user", "content": prompt}]}
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    return http(CFG["ai"]["base_url"].rstrip("/") + AI_COMPLETIONS_PATH, payload,
+                extra_headers={"Authorization": "Bearer " + api_key})
+
+
 def ai_evaluate(ad, state):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
-    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_key،
-    ai.reasoning_effort، ai.max_completion_tokens) و با هدر Bearer صدا زده
-    می‌شود. خروجی: {"buy", "score", "reason", "gold_grams",
-    "gold_value_toman", "net_profit_toman"} یا None. None یعنی ماژول خاموش
-    است، سهمیهٔ روزانه (ai.daily_call_limit) پر شده یا AI خطا داد — در همهٔ
-    حالت‌ها اعلان مثل قبل ارسال می‌شود (fail-open) تا هیچ فرصتی از دست نرود."""
+    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_keys،
+    ai.reasoning_effort، ai.max_completion_tokens). فراخوانی‌ها به‌نوبت (گردشی)
+    بین کلیدهای ai.api_keys پخش می‌شوند؛ هر کلید سهمیهٔ فراخوانی
+    (ai.daily_call_limit) و توکن (ai.daily_token_limit) روزانهٔ خودش را دارد و
+    با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود. وقتی همهٔ کلیدها به سقف برسند
+    یا خطا بدهند None برمی‌گردد و اعلان مثل حالت خاموشِ ماژول ارسال می‌شود
+    (fail-open) تا هیچ فرصتی از دست نرود. خروجی: {"buy", "score", "reason",
+    "gold_grams", "gold_value_toman", "net_profit_toman"} یا None."""
     if not CFG["ai"]["enabled"]:
         return None
-    # سهمیهٔ روزانه — سقف رایگان Groq برای این مدل ۱۰۰۰ درخواست در روز است؛
-    # با گذشتن از سقف، تا پایان روز اعلان‌ها بدون ارزیابی می‌روند (fail-open)
-    limit = CFG["ai"]["daily_call_limit"]
-    today = datetime.now().strftime("%Y-%m-%d")
-    usage = state.setdefault("ai_usage", {"date": today, "count": 0})
-    if usage.get("date") != today:
-        usage["date"], usage["count"] = today, 0
-    if limit and usage["count"] >= limit:
-        if usage["count"] == limit:  # فقط یک بار در شبانه‌روز لاگ شود
-            usage["count"] += 1
-            log("🛑 سهمیهٔ روزانهٔ AI پر شد (%d فراخوانی) — تا پایان روز، اعلان‌ها بدون ارزیابی ارسال می‌شوند" % limit)
+    ai = CFG["ai"]
+    ks = _ai_today_keys(state)
+    limit_calls, limit_tokens = ai["daily_call_limit"], ai["daily_token_limit"]
+    now = time.time()
+    order = []
+    for i in range(len(ai["api_keys"])):
+        idx = (ks["next"] + i) % len(ai["api_keys"])
+        k = ks["keys"][idx]
+        if ((not limit_calls or k["calls"] < limit_calls)
+                and (not limit_tokens or k["tokens"] < limit_tokens)
+                and k["cooldown_until"] <= now):
+            order.append(idx)
+    if not order:
+        if not ks.get("exhausted_logged"):
+            ks["exhausted_logged"] = True
+            log("🛑 همهٔ %d کلید AI به سقف روزانهٔ فراخوانی/توکن رسیدند — تا پایان "
+                "شبانه‌روز اعلان‌ها بدون ارزیابی AI ارسال می‌شوند (مثل حالت خاموش)"
+                % len(ai["api_keys"]))
         return None
     wait = AI_MIN_INTERVAL - (time.time() - _ai_last_call[0])
     if wait > 0:
@@ -418,50 +465,64 @@ def ai_evaluate(ad, state):
         title=ad["title"], price=ad["price"], city=ad["city"] or "—",
         description=(fetch_ad_description(ad["token"]) or "—")[:2000],
         gold_price=gold_price_line())
-    ai = CFG["ai"]
-    status, text = http(ai["base_url"].rstrip("/") + AI_COMPLETIONS_PATH,
-        {"model": ai["model"], "temperature": 0.2,
-         "reasoning_effort": ai["reasoning_effort"],        # medium: محاسبهٔ قدم‌به‌قدم مدل پایدارتر از low
-         "max_completion_tokens": ai["max_completion_tokens"],  # سرِ استدلال + پاسخ JSON
-         "response_format": {"type": "json_object"},
-         "messages": [{"role": "user", "content": prompt}]},
-        extra_headers={"Authorization": "Bearer " + ai["api_key"]})
-    usage["count"] += 1  # هر فراخوانی، موفق یا ناموفق، از سهمیهٔ روزانه می‌کاهد
-    if status != 200:
+    for idx in order:
+        # تلاش با حالت JSON سازگار با OpenAI؛ اگر اعتبارسنجی خروجی JSON مدل
+        # خطای ۴۰۰ داد، یک بار بدون آن (خروجی آزاد + استخراج JSON با regex)
+        status, text = _ai_completion(ai["api_keys"][idx], prompt, True)
+        if status == 400 and "JSON" in text:
+            status, text = _ai_completion(ai["api_keys"][idx], prompt, False)
+        if status == 200:
+            ks["keys"][idx]["calls"] += 1
+            ks["next"] = (idx + 1) % len(ai["api_keys"])
+            ks["exhausted_logged"] = False
+            try:  # مصرف توکن واقعی از پاسخ — سهمیهٔ TPD هر کلید
+                ks["keys"][idx]["tokens"] += int(
+                    json.loads(text).get("usage", {}).get("total_tokens") or 0)
+            except ValueError:
+                pass
+            try:
+                raw = json.loads(text)["choices"][0]["message"]["content"]
+            except (ValueError, KeyError, IndexError):
+                log("⚠ پاسخ نامعتبر سرویس AI — اعلان بدون ارزیابی ارسال می‌شود")
+                return None
+            m = re.search(r"\{.*\}", raw, re.S)
+            if not m:
+                log("⚠ خروجی JSON از AI برداشته نشد — اعلان بدون ارزیابی AI ارسال می‌شود")
+                return None
+            try:
+                data = json.loads(m.group(0))
+            except ValueError:
+                return None
+            if not isinstance(data.get("buy"), bool):
+                return None
+            score = data.get("score")
+            grams = data.get("gold_grams")
+
+            def _num(key):
+                v = data.get(key)
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    return None
+                return int(v)
+
+            return {"buy": data["buy"],
+                    "score": score if isinstance(score, int) and not isinstance(score, bool) else 0,
+                    "reason": str(data.get("reason") or "")[:200],
+                    "gold_grams": (round(float(grams), 3)
+                                  if isinstance(grams, (int, float)) and not isinstance(grams, bool) and grams >= 0 else None),
+                    "gold_value_toman": _num("gold_value_toman"),
+                    "net_profit_toman": _num("net_profit_toman")}
+        if status == 429:
+            # محدودیت لحظه‌ای سرور (RPM/TPM) — درخواست پردازش نشده و از
+            # سهمیه نمی‌کاهد؛ این کلید موقتاً کنار می‌رود و با بعدی ادامه می‌دهیم
+            ks["keys"][idx]["cooldown_until"] = time.time() + 65
+            log("⏳ کلید AI %d از %d موقتاً محدود شد (429) — با کلید بعدی ادامه می‌دهیم"
+                % (idx + 1, len(ai["api_keys"])))
+            continue
+        ks["keys"][idx]["calls"] += 1  # پردازش‌شده (مثلاً 400) — از سهمیه می‌کاهد
         log("⚠ خطای سرویس AI (HTTP %s: %s) — اعلان بدون ارزیابی ارسال می‌شود"
             % (status, text[:120]))
         return None
-    try:
-        raw = json.loads(text)["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError):
-        log("⚠ پاسخ نامعتبر سرویس AI — اعلان بدون ارزیابی ارسال می‌شود")
-        return None
-    m = re.search(r"\{.*\}", raw, re.S)
-    if not m:
-        log("⚠ خروجی JSON از AI برداشته نشد — اعلان بدون ارزیابی AI ارسال می‌شود")
-        return None
-    try:
-        data = json.loads(m.group(0))
-    except ValueError:
-        return None
-    if not isinstance(data.get("buy"), bool):
-        return None
-    score = data.get("score")
-    grams = data.get("gold_grams")
-
-    def _num(key):
-        v = data.get(key)
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
-            return None
-        return int(v)
-
-    return {"buy": data["buy"],
-            "score": score if isinstance(score, int) and not isinstance(score, bool) else 0,
-            "reason": str(data.get("reason") or "")[:200],
-            "gold_grams": (round(float(grams), 3)
-                          if isinstance(grams, (int, float)) and not isinstance(grams, bool) and grams >= 0 else None),
-            "gold_value_toman": _num("gold_value_toman"),
-            "net_profit_toman": _num("net_profit_toman")}
+    return None  # همهٔ کلیدهای این نوبت 429 خوردند → اعلان بدون ارزیابی (fail-open)
 
 
 # --------------------------- منطق اصلی ---------------------------
@@ -596,6 +657,10 @@ def load_config():
     except ValueError as e:
         raise SystemExit("⛔ config.json نامعتبر است: %s" % e)
 
+    # سازگاری با کانفیگ‌های قدیمی: api_key تک‌کلیدی → فهرست api_keys
+    if isinstance(cfg.get("ai"), dict) and "api_keys" not in cfg["ai"] and cfg["ai"].get("api_key"):
+        cfg["ai"]["api_keys"] = [cfg["ai"].pop("api_key")]
+
     unknown = [k for k in cfg if k not in CONFIG_SPEC]
     for section, spec in CONFIG_SPEC.items():
         part = cfg.get(section)
@@ -627,8 +692,11 @@ def load_config():
     ai = cfg["ai"]
     if not ai["base_url"].startswith("http") or not ai["model"].strip():
         raise SystemExit("⛔ ai.base_url باید با http شروع شود و ai.model خالی نباشد")
-    if ai["enabled"] and not ai["api_key"].strip():
-        raise SystemExit("⛔ با ai.enabled=true باید ai.api_key پر باشد")
+    if not (isinstance(ai["api_keys"], list) and ai["api_keys"]
+            and all(isinstance(k, str) and k.strip() for k in ai["api_keys"])):
+        raise SystemExit("⛔ ai.api_keys باید فهرستی غیرخالی از کلیدهای API باشد")
+    if ai["daily_token_limit"] < 0:
+        raise SystemExit("⛔ ai.daily_token_limit باید ۰ یا بیشتر باشد (۰ = بدون سقف)")
     if ai["reasoning_effort"] not in ("low", "medium", "high"):
         raise SystemExit("⛔ ai.reasoning_effort باید low یا medium یا high باشد")
     if ai["max_completion_tokens"] < 256:

@@ -5,7 +5,7 @@
     "relay_enabled": false
   },
   "scan": {
-    "interval_seconds": 120,
+    "interval_seconds": 300,
     "city_ids": [],
     "price_min_toman": 110000,
     "price_max_toman": 1000000,
@@ -25,7 +25,7 @@
       "بازی", "وارد کننده", "واردات", "نصاب", "نصب",
       "میخوام", "عینک", "دستکش", "خمیر", "دستبند", "نوار کاست",
       "ماوس", "فلش", "دانگل", "ساعت هوشمند", "نگهدارنده",
-      "گیم پس", "امتیاز", "صیف", "کرایه", "اقساط", "پیش پرداخت"
+      "گیم پس", "امتیاز", "صیف", "کرایه", "اقساط", "پیش پرداخت", "گارانتی"
     ],
     "high_value_keywords": [
       "مادربرد", "مادربورد", "برد", "پردازنده", "سیپیو", "cpu", "رم",
@@ -36,7 +36,7 @@
       "تلویزیون", "مانیتور", "پروژکتور", "پرینتر", "plc", "پیالسی",
       "اینورتر", "کنتاکتور", "آسانسور", "ماینر", "هشبرد", "هش بورد"
     ],
-    "broken_keywords": ["خراب", "معیوب", "تعمیر"]
+    "broken_keywords": ["خراب", "معیوب", "تعمیر", "شکسته", "سوخته"]
   },
   "jobs": [
     { "name": "کالای دیجیتال", "category": "electronic-devices", "query": null },
@@ -51,10 +51,13 @@
   "ai": {
     "enabled": true,
     "base_url": "https://api.groq.com/openai/v1",
-    "api_key": "",
+    "api_keys": [
+
+    ],
     "model": "openai/gpt-oss-120b",
-    "reasoning_effort": "medium",
+    "reasoning_effort": "low",
     "max_completion_tokens": 1024,
-    "daily_call_limit": 950
+    "daily_call_limit": 950,
+    "daily_token_limit": 190000
   }
 }
