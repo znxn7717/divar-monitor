@@ -54,7 +54,9 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
-    "ai": {"enabled": bool, "base_url": str, "api_key": str, "model": str},
+    "ai": {"enabled": bool, "base_url": str, "api_key": str, "model": str,
+           "reasoning_effort": str, "max_completion_tokens": int,
+           "daily_call_limit": int},
     "jobs": list,
 }
 
@@ -76,7 +78,7 @@ def log(message):
 
 
 FA2EN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-_SQUASH_RE = re.compile(r"[\s\u200c\u200f\u200eـ]+")
+_SQUASH_RE = re.compile(r"[\s\u200c\u200f\u200eـ.,،؛:…_\-+/\\()\[\]{}«»\"'؟?!*#٪%]+")
 
 
 def parse_price(text):
@@ -100,8 +102,9 @@ def parse_age_minutes(text):
 
 def keyword_hit(title, keywords):
     """آیا یکی از کلیدواژه‌ها در عنوان هست؟ کلیدواژه‌های کوتاه (تا ۳ نویسه،
-    مثل «رم») فقط به‌صورت کلمهٔ کامل می‌خورند؛ بقیه روی متنِ بدون فاصله
-    (حذف فاصله/نیم‌فاصله/کشیده) تا «کا‌ور» و «سیم کارت» همیشه گرفته شوند."""
+    مثل «رم») فقط به‌صورت کلمهٔ کامل می‌خورند؛ بقیه روی متنِ بدون فاصله و
+    علائم (حذف فاصله/نیم‌فاصله/کشیده/نقطه و...) تا «کا‌ور»، «سیم کارت» و
+    «اک.انت» (نقطه‌گذاری‌شدهٔ «اکانت») همیشه گرفته شوند."""
     words = set(_SQUASH_RE.split(title.lower()))
     squashed = _SQUASH_RE.sub("", title).lower()
     for keyword in keywords:
@@ -112,6 +115,15 @@ def keyword_hit(title, keywords):
         elif k in squashed:
             return True
     return False
+
+
+def is_phone_number_title(title):
+    """عنوانی که فقط شمارهٔ تماس است (مثل «۰۹۱۲.۹۶۴.۹۹.۶۰»)؟ چنین عنوان‌هایی در
+    واقعیت آگهی خدمات/فروش خط‌اند نه کالای الکترونیکی — با AI روشن بدون صرف
+    سهمیهٔ روزانه رد می‌شوند (AI در لاگ واقعی همین کار را می‌کرد)."""
+    stripped = _SQUASH_RE.sub("", title).translate(FA2EN)
+    digits = re.sub(r"\D", "", stripped)
+    return len(digits) >= 8 and digits == stripped
 
 
 def http(url, payload=None, timeout=30, extra_headers=None):
@@ -204,7 +216,8 @@ def load_state():
             return json.load(f)
     except (OSError, ValueError):
         return {"seen": {}, "stats": {"notified": 0, "cycles": 0},
-                "first_run_done": False, "last_heartbeat": 0.0}
+                "first_run_done": False, "last_heartbeat": 0.0,
+                "ai_usage": {"date": "", "count": 0}}
 
 
 def save_state(state):
@@ -243,6 +256,21 @@ def send_notification(title, message, priority=4, click="", icon="", tags=()):
     return status == 200
 
 
+def ai_summary(verdict):
+    """خلاصهٔ عددی تصمیم AI برای لاگ و اعلان: گرم، ارزش طلا، سود خالص.
+    فقط فیلدهای موجود می‌آیند؛ پاسخ ناقص/قدیمی مدل = خلاصهٔ خالی."""
+    parts = []
+    grams = verdict.get("gold_grams")
+    if isinstance(grams, (int, float)) and not isinstance(grams, bool):
+        parts.append("~{}g".format("{:.3f}".format(grams).rstrip("0").rstrip(".")))
+    for key, label in (("gold_value_toman", "ارزش ~{:,.0f}"),
+                       ("net_profit_toman", "سود ~{:,.0f}")):
+        v = verdict.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            parts.append(label.format(v))
+    return " | ".join(parts)
+
+
 def notify_ad(ad, ai_verdict=None):
     """اعلان یک آگهی؛ True اگر اعلان رسید. سود بالا (نمرهٔ AI ≥ ۷۰) → تاکید."""
     high = keyword_hit(ad["title"], CFG["filters"]["high_value_keywords"])
@@ -256,8 +284,11 @@ def notify_ad(ad, ai_verdict=None):
     if ad["age"] is not None:
         lines.append("🕐 {} دقیقه پیش".format(int(ad["age"])))
     if ai_verdict:
-        lines.append("🤖 ارزیابی: {}/100 — {}".format(
-            ai_verdict["score"], ai_verdict["reason"] or "—"))
+        extra = ai_summary(ai_verdict)
+        lines.append("🤖 ارزیابی: {}/100{} — {}".format(
+            ai_verdict["score"],
+            (" | " + extra) if extra else "",
+            ai_verdict["reason"] or "—"))
     lines.append("🔗 https://divar.ir/v/" + ad["token"])
     return send_notification(
         title, "\n".join(lines),
@@ -295,17 +326,31 @@ AI_PROMPT = """تو کارشناس خرید ضایعات الکترونیکی ب
 
 {gold_price}
 
-معیارها:
-- طلای قابل استخراج را به گرم تخمین بزن — بعد از استخراج، طلا خالص (۲۴ عیار) است؛ دوربین دیجیتال، موبایل، هارد کامپیوتر، پروژکتور، مادربرد، پردازنده، رم، کارت گرافیک و برد صنعتی معمولاً طلادارترند.
-- دستگاه اصل ساخت ژاپن یا اروپا ارزش بیشتری دارد؛ ساخت چین/هند کم‌ارزش‌تر است.
-- آگهی تبریز بهترین است (خریدار همان‌جاست، هزینه ارسال ندارد)؛ شهرهای دورتر با هزینه ارسال سود را کم می‌کنند.
-- دستگاه خراب یا معیوب اشکالی ندارد — معمولاً ارزان‌تر و بهتر است.
-- قاب، گلس، شارژر، خدمات، نصب و کالای مجازی طلا ندارند.
-- سود = ارزش طلای قابل استخراج (با قیمت روز) منهای قیمت آگهی؛ buy فقط وقتی true که سود واقعی و قابل‌توجه باشد.
-- score با سود بالا و پایین می‌رود: هرچه ارزش طلا نسبت به قیمت آگهی بیشتر، نمرهٔ بالاتر — مثلاً دو برابر خیلی بهتر از ۱.۲ برابر است.
+جدول مرجع طلای خالص (۲۴ عیار) قابل استخراج از هر واحد:
+- گوشی (هوشمند یا قدیمی): ۰٫۰۲ تا ۰٫۰۳۴ گرم
+- تلفن سیم‌دار قدیمی: ۰٫۰۲ تا ۰٫۰۴ گرم
+- استیک رم: ۰٫۰۱ تا ۰٫۰۳ گرم
+- مادربرد دسکتاپ: ۰٫۰۵ تا ۰٫۱۵ گرم
+- پردازنده، کارت گرافیک، برد صنعتی، هش‌برد ماینر، برد سرور: ۰٫۰۵ تا ۰٫۲ گرم
+- کنسول بازی، مودم، گیرنده، دستگاه صوتی، دوربین مداربسته: ۰٫۰۰۵ تا ۰٫۰۲ گرم
+- اکسسوری (ریموت، فلش، ایرپاد، ساعت هوشمند، قاب، ماوس، کابل): ۰ تا ۰٫۰۰۳ گرم
+در جدول نیست؟ نزدیک‌ترین ردیف را با توجه به تعداد و اندازهٔ بردها تخمین بزن.
+
+قواعد محاسبه — قدم‌به‌قدم و با عدد صریح:
+۱. تعداد دستگاه‌ها را از عنوان و توضیحات بشمار؛ لات عمده = گرمِ هر واحد × تعداد.
+۲. گرم را انتخاب کن و ارزش طلا = گرم × قیمت هر گرم (بالا) را دقیق حساب کن و بنویس.
+۳. تنها کسر مجاز: هزینهٔ ارسال، حداکثر ۳۰۰٬۰۰۰ تومان (شهر تبریز = صفر). هیچ «ریسک»، «هزینهٔ پردازش» یا کسر بی‌عدد دیگری اعمال نکن.
+۴. سود خالص = ارزش طلا − قیمت آگهی − ۳۰۰٬۰۰۰.
+۵. مقایسه را صریح بنویس و جهتش را با خودِ اعداد ثابت کن: اگر ارزش طلا از قیمت آگهی بیشتر است، سود مثبت است — هرگز برعکس نخوان و سودِ چندبرابری را «کم» ننویس.
+۶. دستگاه اصل ژاپن/اروپا ارزش بیشتری دارد؛ ساخت چین/هند کم‌ارزش‌تر. دستگاه خراب اشکالی ندارد — معمولاً ارزان‌تر و بهتر است. قاب، گلس، شارژر، خدمات، نصب، اکانت و کالای مجازی طلا ندارند.
+
+قاعدهٔ تصمیم:
+- buy = true فقط وقتی سود خالص ≥ ۳۰۰٬۰۰۰ تومان است، یا ارزش طلا ≥ ۱٫۵ برابر قیمت آگهی.
+- score با نسبت ارزش طلا به قیمت بالا و پایین می‌رود: ~۱ برابر ≈ ۲۰، ~۱٫۵ برابر ≈ ۵۰، ~۲ برابر ≈ ۷۰، ~۳ برابر یا بیشتر ≈ ۹۰.
+- reason فقط یک جمله: گرم، ارزش تومانی، و مقایسهٔ صریح با قیمت آگهی.
 
 فقط همین JSON را برگردان، هیچ متن دیگری ننویس:
-{{"buy": true, "score": 75, "reason": "یک جملهٔ کوتاه: گرم طلای تخمینی، ارزش تومانی و دلیل"}}
+{{"buy": true, "score": 75, "gold_grams": 0.08, "gold_value_toman": 2838000, "net_profit_toman": 1538000, "reason": "حدود ۰٫۰۸ گرم ≈ ۲٬۸۳۸٬۰۰۰ تومان > قیمت ۱٬۰۰۰٬۰۰۰ + ۳۰۰٬۰۰۰ ارسال — سود ≈ ۱٬۵۳۸٬۰۰۰ تومان"}}
 """
 
 
@@ -342,14 +387,28 @@ def fetch_ad_description(token):
     return ""
 
 
-def ai_evaluate(ad):
+def ai_evaluate(ad, state):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
-    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_key)
-    و با هدر Bearer صدا زده می‌شود. خروجی: {"buy", "score",
-    "reason"} یا None. None یعنی ماژول خاموش است یا AI خطا داد — در هر دو
-    حالت مثل قبل اعلان ارسال می‌شود (fail-open) تا هیچ فرصتی از دست نرود."""
+    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_key،
+    ai.reasoning_effort، ai.max_completion_tokens) و با هدر Bearer صدا زده
+    می‌شود. خروجی: {"buy", "score", "reason", "gold_grams",
+    "gold_value_toman", "net_profit_toman"} یا None. None یعنی ماژول خاموش
+    است، سهمیهٔ روزانه (ai.daily_call_limit) پر شده یا AI خطا داد — در همهٔ
+    حالت‌ها اعلان مثل قبل ارسال می‌شود (fail-open) تا هیچ فرصتی از دست نرود."""
     if not CFG["ai"]["enabled"]:
+        return None
+    # سهمیهٔ روزانه — سقف رایگان Groq برای این مدل ۱۰۰۰ درخواست در روز است؛
+    # با گذشتن از سقف، تا پایان روز اعلان‌ها بدون ارزیابی می‌روند (fail-open)
+    limit = CFG["ai"]["daily_call_limit"]
+    today = datetime.now().strftime("%Y-%m-%d")
+    usage = state.setdefault("ai_usage", {"date": today, "count": 0})
+    if usage.get("date") != today:
+        usage["date"], usage["count"] = today, 0
+    if limit and usage["count"] >= limit:
+        if usage["count"] == limit:  # فقط یک بار در شبانه‌روز لاگ شود
+            usage["count"] += 1
+            log("🛑 سهمیهٔ روزانهٔ AI پر شد (%d فراخوانی) — تا پایان روز، اعلان‌ها بدون ارزیابی ارسال می‌شوند" % limit)
         return None
     wait = AI_MIN_INTERVAL - (time.time() - _ai_last_call[0])
     if wait > 0:
@@ -362,11 +421,12 @@ def ai_evaluate(ad):
     ai = CFG["ai"]
     status, text = http(ai["base_url"].rstrip("/") + AI_COMPLETIONS_PATH,
         {"model": ai["model"], "temperature": 0.2,
-         "reasoning_effort": "low",       # gpt-oss مدل استدلالی است؛ low = پاسخ سریع‌تر و کم‌مصرف‌تر
-         "max_completion_tokens": 2048,   # استدلال + پاسخ JSON در ۲۰۴۸ توکن جا می‌گیرد
+         "reasoning_effort": ai["reasoning_effort"],        # medium: محاسبهٔ قدم‌به‌قدم مدل پایدارتر از low
+         "max_completion_tokens": ai["max_completion_tokens"],  # سرِ استدلال + پاسخ JSON
          "response_format": {"type": "json_object"},
          "messages": [{"role": "user", "content": prompt}]},
         extra_headers={"Authorization": "Bearer " + ai["api_key"]})
+    usage["count"] += 1  # هر فراخوانی، موفق یا ناموفق، از سهمیهٔ روزانه می‌کاهد
     if status != 200:
         log("⚠ خطای سرویس AI (HTTP %s: %s) — اعلان بدون ارزیابی ارسال می‌شود"
             % (status, text[:120]))
@@ -386,9 +446,22 @@ def ai_evaluate(ad):
         return None
     if not isinstance(data.get("buy"), bool):
         return None
+    score = data.get("score")
+    grams = data.get("gold_grams")
+
+    def _num(key):
+        v = data.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        return int(v)
+
     return {"buy": data["buy"],
-            "score": data["score"] if isinstance(data.get("score"), int) else 0,
-            "reason": str(data.get("reason") or "")[:200]}
+            "score": score if isinstance(score, int) and not isinstance(score, bool) else 0,
+            "reason": str(data.get("reason") or "")[:200],
+            "gold_grams": (round(float(grams), 3)
+                          if isinstance(grams, (int, float)) and not isinstance(grams, bool) and grams >= 0 else None),
+            "gold_value_toman": _num("gold_value_toman"),
+            "net_profit_toman": _num("net_profit_toman")}
 
 
 # --------------------------- منطق اصلی ---------------------------
@@ -410,21 +483,32 @@ def consider_ad(ad, state):
     if not state["first_run_done"]:
         state["seen"][token] = time.time()  # دور اول: فقط پر کردن حافظه
         return False
-    verdict = ai_evaluate(ad)
+    if CFG["ai"]["enabled"] and is_phone_number_title(ad["title"]):
+        # عنوانِ فقط شمارهٔ تماس = آگهی خدمات/فروش خط، نه کالای الکترونیکی؛
+        # در لاگ واقعی AI همین‌ها را همیشه رد می‌کرد — بدون صرف سهمیه رد می‌شود
+        state["seen"][token] = time.time()
+        log("📵 عنوان فقط شمارهٔ تماس — بدون ارزیابی AI رد شد: %s | %s تومان | https://divar.ir/v/%s"
+            % (ad["title"], format(ad["price"], ","), token))
+        return False
+    verdict = ai_evaluate(ad, state)
     if verdict is not None and not verdict["buy"]:
         state["seen"][token] = time.time()
-        log("🤖 AI رد کرد (%d/100): %s | %s تومان | https://divar.ir/v/%s | %s"
-            % (verdict["score"], ad["title"], format(ad["price"], ","),
-               token, verdict["reason"] or "به‌صرفه نیست"))
+        summary = ai_summary(verdict)
+        log("🤖 AI رد کرد (%d/100%s): %s | %s تومان | https://divar.ir/v/%s | %s"
+            % (verdict["score"], (" | " + summary) if summary else "",
+               ad["title"], format(ad["price"], ","), token,
+               verdict["reason"] or "به‌صرفه نیست"))
         return False
     if not notify_ad(ad, verdict):
         return False
     # هر تصمیم با قیمت و لینک آگهی در لاگ می‌ماند تا بعداً بتوان پرامپت را
     # بر اساس تصمیم‌های واقعی مدل تحلیل و اصلاح کرد
     if verdict is not None:
-        log("🤖 AI پذیرفت (%d/100): %s | %s تومان | https://divar.ir/v/%s | %s"
-            % (verdict["score"], ad["title"], format(ad["price"], ","),
-               token, verdict["reason"] or "—"))
+        summary = ai_summary(verdict)
+        log("🤖 AI پذیرفت (%d/100%s): %s | %s تومان | https://divar.ir/v/%s | %s"
+            % (verdict["score"], (" | " + summary) if summary else "",
+               ad["title"], format(ad["price"], ","), token,
+               verdict["reason"] or "—"))
     else:
         log("✉️ اعلان: %s | %s تومان | https://divar.ir/v/%s"
             % (ad["title"], format(ad["price"], ","), token))
@@ -545,6 +629,12 @@ def load_config():
         raise SystemExit("⛔ ai.base_url باید با http شروع شود و ai.model خالی نباشد")
     if ai["enabled"] and not ai["api_key"].strip():
         raise SystemExit("⛔ با ai.enabled=true باید ai.api_key پر باشد")
+    if ai["reasoning_effort"] not in ("low", "medium", "high"):
+        raise SystemExit("⛔ ai.reasoning_effort باید low یا medium یا high باشد")
+    if ai["max_completion_tokens"] < 256:
+        raise SystemExit("⛔ ai.max_completion_tokens باید حداقل ۲۵۶ باشد")
+    if ai["daily_call_limit"] < 0:
+        raise SystemExit("⛔ ai.daily_call_limit باید ۰ یا بیشتر باشد (۰ = بدون سقف)")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")
