@@ -55,11 +55,16 @@ CONFIG_SPEC = {
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
     "notifications": {"heartbeat_hours": int},
-    "ai": {"enabled": bool, "base_url": str, "api_keys": list, "model": str,
-           "reasoning_effort": str, "max_completion_tokens": int,
-           "daily_call_limit": int, "daily_token_limit": int},
+    "ai": {"enabled": bool, "base_url": str, "api_keys": list, "model": str},
     "jobs": list,
 }
+
+# کلیدهای اختیاری بخش ai: اگر در config.json نباشند برنامه بی‌خطا با
+# پیش‌فرض خود مدل کار می‌کند (سهمیه‌ها غایب = ۰ = بدون سقف) و اگر باشند
+# اعتبارسنجی می‌شوند. در CONFIG_SPEC نیستند تا نبودشان خطا ندهد و
+# حضورشان هم به‌عنوان کلید ناشناخته گزارش نمی‌شود.
+CONFIG_OPTIONAL = {"ai.reasoning_effort", "ai.max_completion_tokens",
+                   "ai.daily_call_limit", "ai.daily_token_limit"}
 
 CFG = {}
 
@@ -438,11 +443,16 @@ def _ai_today_keys(state):
 
 
 def _ai_completion(api_key, prompt, json_mode):
-    """یک فراخوانی به سرویس AI؛ خروجی: (کد وضعیت، متن پاسخ)."""
+    """یک فراخوانی به سرویس AI؛ خروجی: (کد وضعیت، متن پاسخ).
+
+    reasoning_effort و max_completion_tokens فقط وقتی در config.json
+    آمده باشند به payload می‌روند؛ نبودشان یعنی مدل از پیش‌فرض خودش
+    استفاده می‌کند."""
     payload = {"model": CFG["ai"]["model"], "temperature": 0.2,
-               "reasoning_effort": CFG["ai"]["reasoning_effort"],
-               "max_completion_tokens": CFG["ai"]["max_completion_tokens"],
                "messages": [{"role": "user", "content": prompt}]}
+    for k in ("reasoning_effort", "max_completion_tokens"):
+        if CFG["ai"].get(k) is not None:
+            payload[k] = CFG["ai"][k]
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     return http(CFG["ai"]["base_url"].rstrip("/") + AI_COMPLETIONS_PATH, payload,
@@ -453,10 +463,12 @@ def ai_evaluate(ad, state):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
     سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_keys،
-    ai.reasoning_effort، ai.max_completion_tokens). فراخوانی‌ها به‌نوبت (گردشی)
-    بین کلیدهای ai.api_keys پخش می‌شوند؛ هر کلید سهمیهٔ فراخوانی
-    (ai.daily_call_limit) و توکن (ai.daily_token_limit) روزانهٔ خودش را دارد و
-    با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود. وقتی همهٔ کلیدها به سقف برسند
+    و در صورت حضور ai.reasoning_effort و ai.max_completion_tokens).
+    فراخوانی‌ها به‌نوبت (گردشی) بین کلیدهای ai.api_keys پخش می‌شوند؛ هر کلید
+    سهمیهٔ فراخوانی (ai.daily_call_limit) و توکن (ai.daily_token_limit) روزانهٔ
+    خودش را دارد و با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود؛ این ۴ کلید
+    اختیاری‌اند — نبودشان یعنی مدل از پیش‌فرض خودش استفاده می‌کند و
+    سهمیه‌ها بی‌سقف می‌شوند. وقتی همهٔ کلیدها به سقف برسند
     یا خطا بدهند None برمی‌گردد و اعلان مثل حالت خاموشِ ماژول ارسال می‌شود
     (fail-open) تا هیچ فرصتی از دست نرود. خروجی: {"buy", "score", "reason",
     "gold_grams", "gold_value_toman", "net_profit_toman"} یا None."""
@@ -464,7 +476,7 @@ def ai_evaluate(ad, state):
         return None
     ai = CFG["ai"]
     ks = _ai_today_keys(state)
-    limit_calls, limit_tokens = ai["daily_call_limit"], ai["daily_token_limit"]
+    limit_calls, limit_tokens = ai.get("daily_call_limit", 0), ai.get("daily_token_limit", 0)
     now = time.time()
     order = []
     for i in range(len(ai["api_keys"])):
@@ -694,7 +706,13 @@ def load_config():
             continue
         if not isinstance(part, dict):
             raise SystemExit("⛔ بخش %s در config.json غایب/نامعتبر است" % section)
-        unknown += ["%s.%s" % (section, k) for k in part if k not in spec]
+        # کلیدهای اختیاری بخش ai ناشناخته حساب نمی‌شوند؛ اجباری‌ها مثل
+        # قبل با CONFIG_SPEC بررسی می‌شوند.
+        if section == "ai":
+            unknown += ["%s.%s" % (section, k) for k in part
+                        if k not in spec and "%s.%s" % (section, k) not in CONFIG_OPTIONAL]
+        else:
+            unknown += ["%s.%s" % (section, k) for k in part if k not in spec]
         for key, kind in spec.items():
             value = part.get(key)
             if kind is int and (isinstance(value, bool) or not isinstance(value, int)):
@@ -719,14 +737,22 @@ def load_config():
     if not (isinstance(ai["api_keys"], list) and ai["api_keys"]
             and all(isinstance(k, str) and k.strip() for k in ai["api_keys"])):
         raise SystemExit("⛔ ai.api_keys باید فهرستی غیرخالی از کلیدهای API باشد")
-    if ai["daily_token_limit"] < 0:
-        raise SystemExit("⛔ ai.daily_token_limit باید ۰ یا بیشتر باشد (۰ = بدون سقف)")
-    if ai["reasoning_effort"] not in ("low", "medium", "high"):
+    # ۴ کلید اختیاری ai: فقط در صورت حضور در کانفیگ اعتبارسنجی می‌شوند؛
+    # نبودشان خطا ندارد (سهمیه‌ها غایب = بدون سقف؛ دو کلید دیگر = پیش‌فرض مدل)
+    if ai.get("daily_token_limit") is not None and (isinstance(ai["daily_token_limit"], bool)
+            or not isinstance(ai["daily_token_limit"], int) or ai["daily_token_limit"] < 0):
+        raise SystemExit("⛔ ai.daily_token_limit باید عدد صحیح ۰ یا بیشتر باشد (۰ = بدون سقف)")
+    if ai.get("reasoning_effort") is not None and (isinstance(ai["reasoning_effort"], bool)
+            or not isinstance(ai["reasoning_effort"], str)
+            or ai["reasoning_effort"] not in ("low", "medium", "high")):
         raise SystemExit("⛔ ai.reasoning_effort باید low یا medium یا high باشد")
-    if ai["max_completion_tokens"] < 256:
-        raise SystemExit("⛔ ai.max_completion_tokens باید حداقل ۲۵۶ باشد")
-    if ai["daily_call_limit"] < 0:
-        raise SystemExit("⛔ ai.daily_call_limit باید ۰ یا بیشتر باشد (۰ = بدون سقف)")
+    if ai.get("max_completion_tokens") is not None and (isinstance(ai["max_completion_tokens"], bool)
+            or not isinstance(ai["max_completion_tokens"], int)
+            or ai["max_completion_tokens"] < 256):
+        raise SystemExit("⛔ ai.max_completion_tokens باید عدد صحیح حداقل ۲۵۶ باشد")
+    if ai.get("daily_call_limit") is not None and (isinstance(ai["daily_call_limit"], bool)
+            or not isinstance(ai["daily_call_limit"], int) or ai["daily_call_limit"] < 0):
+        raise SystemExit("⛔ ai.daily_call_limit باید عدد صحیح ۰ یا بیشتر باشد (۰ = بدون سقف)")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")
