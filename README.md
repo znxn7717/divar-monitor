@@ -4,9 +4,9 @@
 
 تک‌فایل، فقط کتابخانهٔ استاندارد پایتون ۳.۷+، زمان‌بند داخلی `sched` (بدون cron/systemd). **تنها منبع تنظیمات `config.json` است** — پیش‌فرض داخلی و آرگومان خط فرمان وجود ندارد.
 
-> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (Groq's OpenAI-compatible API with `openai/gpt-oss-120b`; base URL, API key and model all from `config.json`) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
+> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (OpenAI-compatible API; base URL, API key and model all from `config.json`) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
 
-## 🤖 دستورالعمل برای هوش مصنوعی (AI Agent) — بخش محافظت‌شده
+## 🤖 دستورالعمل برای هوش مصنوعی (AI Agent) — بخش محافظت‌شده (AGENTS.md)
 
 > ⚠️ **این بخش هرگز نباید حذف یا تغییر کند، مگر با تأیید و تأکید صریح صاحب پروژه.**
 
@@ -16,13 +16,23 @@
 
 ### هدف پروژه (آشنایی با دانش صفر)
 
-این پروژه یک ربات شکار طلادار دیوار است: هر چند دقیقه دسته‌های تعریف‌شده در `config.json` از API دیوار جستجو می‌شوند؛ آگهی‌های تازهٔ الکترونیکی که در بازهٔ قیمت مشخص هستند و کلیدواژهٔ مزاحم ندارند، به اعلان ntfy فرستاده می‌شوند تا زودتر از بقیه خریدارها خبردار شوید. هدف اقتصادی: پیدا کردن کالای ارزان‌تر از ارزش طلای قابل استخراج از آن (خریدار در تبریز است). ماژول اختیاری ارزیابی هوش مصنوعی (با `ai.enabled: true` فعال می‌شود) هر آگهیِ ردشده از فیلترها را با مدل `openai/gpt-oss-120b` سرویس Groq می‌سنجد و آگهیِ بی‌سود را اعلان نمی‌کند. همهٔ کد در `divar_gold_monitor.py` است و شرح کامل رفتار در بخش‌های پایین همین README.
+این پروژه یک ربات شکار طلادار دیوار است: هر چند دقیقه دسته‌های تعریف‌شده در `config.json` از API دیوار جستجو می‌شوند؛ آگهی‌های تازهٔ الکترونیکی که در بازهٔ قیمت مشخص هستند و کلیدواژهٔ مزاحم ندارند، به اعلان ntfy فرستاده می‌شوند تا زودتر از بقیه خریدارها خبردار شوید. هدف اقتصادی: پیدا کردن کالای ارزان‌تر از ارزش طلای قابل استخراج از آن (خریدار در تبریز است). ماژول اختیاری ارزیابی هوش مصنوعی (با `ai.enabled: true` فعال می‌شود) هر آگهیِ ردشده از فیلترها را با مدل AI می‌سنجد و آگهیِ بی‌سود را اعلان نمی‌کند. همهٔ کد در `divar_gold_monitor.py` است و شرح کامل رفتار در بخش‌های پایین همین README.
 
 ### قواعد اجباری قبل از هر کاری
 
-1. **همیشه پیش از شروع، آخرین وضعیت پروژه را بررسی کنید:** تاریخچهٔ کامیت‌ها (`git log`)، `git status` و فایل‌های فعلی را ببینید تا از آخرین ویرایش‌ها (شاید کارِ یک هوش مصنوعی دیگر) باخبر باشید؛ چیزی را که قبلاً حل شده دوباره نسازید یا خراب نکنید.
+1. **همیشه پیش از شروع، آخرین وضعیت پروژه را بررسی کنید:**
+- بطور پیشفرض همیشه **آخرین ورژنِ روی گیت‌هاب** (`https://github.com/znxn7717/divar-monitor`) مبنای بررسی و ادامهٔ کار است — **نه** آخرین ورژنی که در لوکال خودت تغییراتی رویش دادی و ذخیره کرده‌ای.
+- استثنا فقط وقتی است که مالک پروژه **بطور واضح و صریح** بگوید از لوکال شروع کن.
+- عملی یعنی: قبل از هر کار `git clone` تازه از URL ریپو (یا `git fetch` + تأیید `git rev-parse origin/main` با `git ls-remote`)؛ راستی‌آزمایی پچ هم فقط روی کلون تازهٔ واقعی از گیت‌هاب انجام شود، نه از مسیر لوکال.
+- تاریخچهٔ کامیت‌ها (`git log`)، `git status` و فایل‌های فعلی را ببینید تا از آخرین ویرایش‌ها (شاید کارِ یک هوش مصنوعی دیگر) باخبر باشید؛ چیزی را که قبلاً حل شده دوباره نسازید یا خراب نکنید.
 2. **تنها منبع تنظیمات `config.json` است:** بدون آرگومان خط فرمان و بدون پیش‌فرض داخلی. هر رفتار جدید باید از همین فایل قابل کنترل باشد.
 3. **قواعد کد:** تک‌فایل (`divar_gold_monitor.py`)، فقط کتابخانهٔ استاندارد پایتون (سازگار با ۳.۷+)، زمان‌بندی فقط با `sched`، پیام‌های برنامه فارسی.
+4. **فقط آخرین خواستهٔ مالک پروژه ملاک است:**
+- همیشه **آخرین خواستهٔ** مالک پروژه را مدنظر قرار بده، نه خواسته‌های قبلی‌ای که اعمال نکرده است.
+- اگر مالک پروژه پچ‌های قبلی را اعمال نکرده، یعنی به هر دلیل (نخواستن فعلاً اعمال کند، خوشش نیامده، صرف‌نظر کرده و…) فعلاً نمی‌خواهدشان. پس:
+- تغییرات قبلی‌ای که پچشان اعمال نشده را **به آخرین پچی که می‌خواهی بدهی پیوست نکن**؛
+- کارها را **قاطی نکن** — هر پچ فقط و فقط همان خواستهٔ آخر را پیاده کند.
+- قبل از ساخت هر پچ، خودت را بازخوانی کن: «آیا در این پچ چیزی هست که در متن خواستهٔ آخر نیامده؟» اگر هست، حذفش کن.
 
 ### شیوهٔ تحویل تغییرات (بسیار مهم)
 
@@ -30,9 +40,9 @@
 - هوش مصنوعی هیچ‌وقت خودش کامیت یا پوش نمی‌کند؛ اعمال نهایی همیشه با صاحب پروژه است.
 - بعد از هر تغییر، صحت را با `python3 -m py_compile divar_gold_monitor.py` و یک دور اجرا و بررسی لاگ بسنجید.
 
-### به‌روزرسانی README
+### به‌روزرسانی README.md
 
-- با انجام هر تغییر یا اصلاح در پروژه، README هم باید هم‌زمان به‌روز شود (تنظیمات، رفتارها، عیب‌یابی) تا هوش مصنوعی‌هایی که بعداً در توسعه کمک می‌کنند مشکل نداشته باشند و بدون توضیح اضافه، پروژه و هدف آن را درک کنند.
+- با انجام هر تغییر یا اصلاح در پروژه، README.md هم باید هم‌زمان به‌روز شود (تنظیمات، رفتارها، عیب‌یابی) تا هوش مصنوعی‌هایی که بعداً در توسعه کمک می‌کنند مشکل نداشته باشند و بدون توضیح اضافه، پروژه و هدف آن را درک کنند.
 - **تنها استثنا همین بخش «دستورالعمل برای هوش مصنوعی» است:** حذف یا تغییر آن فقط با تأیید و تأکید صریح صاحب پروژه مجاز است.
 
 ## راه‌اندازی
