@@ -132,9 +132,14 @@ def is_phone_number_title(title):
     return len(digits) >= 8 and digits == stripped
 
 
-def http(url, payload=None, timeout=30, extra_headers=None):
-    """GET/POST با تا ۳ تلاش برای خطاهای شبکه‌ای. خروجی: (کد وضعیت, متن)."""
-    headers = dict(HTTP_HEADERS)
+def http(url, payload=None, timeout=30, extra_headers=None, browser_headers=True):
+    """GET/POST با تا ۳ تلاش برای خطاهای شبکه‌ای. خروجی: (کد وضعیت, متن).
+
+    browser_headers=False برای فراخوانی سرویس‌های AI است: هدرهای
+    Origin/Referer مخصوص اسکرپینگ دیوار حذف می‌شوند چون برخی گیت‌وی‌ها
+    مبدأ غریبه را با خطای 403 cors_forbidden رد می‌کنند."""
+    headers = dict(HTTP_HEADERS) if browser_headers else {
+        "User-Agent": HTTP_HEADERS["User-Agent"], "Accept": HTTP_HEADERS["Accept"]}
     if extra_headers:
         headers.update(extra_headers)
     data = None
@@ -455,8 +460,10 @@ def _ai_completion(api_key, prompt, json_mode):
             payload[k] = CFG["ai"][k]
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    # بدون Origin/Referer دیوار — گیت‌وی‌های مثل numes.ai مبدأ غریبه را رد می‌کنند
     return http(CFG["ai"]["base_url"].rstrip("/") + AI_COMPLETIONS_PATH, payload,
-                extra_headers={"Authorization": "Bearer " + api_key})
+                extra_headers={"Authorization": "Bearer " + api_key},
+                browser_headers=False)
 
 
 def ai_evaluate(ad, state):
