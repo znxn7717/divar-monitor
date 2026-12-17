@@ -1,12 +1,3 @@
-# ربات شکار طلادار دیوار
-#
-#   1Panel:        Container → Compose → CreateCompose → From Path → همین پوشه
-#   اجرا با واچر:  docker compose up --watch  — از این پس هر تغییر در کد یا
-#                  config.json خودکار build و اجرای دوباره می‌شود (جزئیات: README)
-#   اجرای ساده:    docker compose up -d --build
-#   لاگ زنده:      docker compose logs -f
-#   توقف:          docker compose down
-#
 # نکته: این فایل عمداً image: ندارد — با image: پنل 1Panel به‌جای build
 # دنبال کشیدن ایمیج از Docker Hub می‌رود و خطای «pull access denied» می‌گیرد.
 services:
@@ -14,9 +5,7 @@ services:
     build: .
     container_name: divar-gold-monitor
     restart: unless-stopped
-    develop:
-      watch:
-        - action: rebuild
-          path: .
     volumes:
-      - ./data:/app/data              # حافظهٔ آگهی‌ها و لاگ‌ها روی هاست می‌ماند
+      #  کل پوشهٔ ریپو فقط‌ خواندنی داخل کانتینر سوار می‌شود تا هر ویرایش همان لحظه داخل کانتینر دیده شود
+      - .:/app:ro
+      - ./data:/app/data  # حافظهٔ آگهی‌ها و لاگ‌ها روی هاست می‌ماند (تنها بخش نوشتنی)

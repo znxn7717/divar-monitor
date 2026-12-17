@@ -4,7 +4,7 @@
 
 تک‌فایل، فقط کتابخانهٔ استاندارد پایتون ۳.۷+، زمان‌بند داخلی `sched` (بدون cron/systemd). **تنها منبع تنظیمات `config.json` است** — پیش‌فرض داخلی و آرگومان خط فرمان وجود ندارد.
 
-> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. Deploying with `docker compose up --watch` auto-rebuilds and restarts on any code/config change. An optional AI valuation module (OpenAI-compatible API; base URL, API key and model all from `config.json`) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
+> **English:** stdlib-only single-file Python bot polling the unofficial Divar search API for fresh electronics ads **Iran-wide** (omitting `city_ids` from the request = all of Iran, verified against the live API), junk-filtering via whitespace-squashed keyword matching, deduplicating via a JSON state file, pushing ntfy notifications (priority 5 + ⭐ for high-value items). If ntfy.sh is blocked, publishing relays through the Google-Translate proxy. No CLI flags — `config.json` is the single source of truth. An optional AI valuation module (OpenAI-compatible API; base URL, API key and model all from `config.json`) scores each passing ad's price against its extractable gold using the live gold price when `ai.enabled` is on. Rest of this file is Persian.
 
 ## 🤖 دستورالعمل برای هوش مصنوعی (AI Agent) — بخش محافظت‌شده (AGENTS.md)
 
@@ -53,12 +53,8 @@
 
 ```bash
 git clone https://github.com/znxn7717/divar-monitor && cd divar-monitor
-docker compose up --watch
+docker compose up -d --build
 ```
-
-با `--watch` تا وقتی همین دستور باز است، هر تغییری در کد یا `config.json` خودکار build و اجرای دوباره می‌شود — نیازی به دستور دیگری نیست (نیازمند Docker Compose ≥ ۲.۲.۲). واچر باید در یک ترمینال باز (یا tmux/screen) بماند؛ اگر بسته شود ربات کارش را ادامه می‌دهد و فقط دوباره `docker compose watch` بزنید. بدون واچر هم همان `docker compose up -d --build` همیشه کار می‌کند.
-
-**پنل 1Panel:** Container → Compose → CreateCompose → **From Path** (نه چسباندن محتوا) → پوشهٔ ریپو. (compose عمداً `image:` ندارد؛ با `image:` پنل دنبال pull از Docker Hub می‌رود و خطا می‌گیرد.) در 1Panel واچر فعال نمی‌شود (پنل compose را بدون watch بالا می‌آورد)؛ برای واچر، `docker compose watch` را جدا در یک ترمینال باز اجرا کنید.
 
 **۳) بدون Docker —** `python3 divar_gold_monitor.py` برای اجرای دائمی.
 
@@ -153,11 +149,10 @@ docker compose up --watch
 | هیچ اعلانی نمی‌آید | معمولاً دور اول baseline است یا آگهی‌ها قدیمی/دیده‌شده‌اند؛ لاگ `data/divar_monitor.log` را ببینید |
 | اعلان‌ها نمی‌رسند (خطای ntfy در لاگ) | `ntfy.relay_enabled: true` کنید |
 | 403/429 مکرر در لاگ | `interval_seconds` را بیشتر کنید؛ برنامه خودش هم خودکار کند می‌شود |
-| آگهی مزاحم می‌آید | عنوانش را به `filters.exclude_keywords` اضافه و ذخیره کنید (با واچر روشن، خودکار اعمال می‌شود) |
+| آگهی مزاحم می‌آید | عنوانش را به `filters.exclude_keywords` اضافه و ذخیره کنید؛ از چرخهٔ اسکن بعدی خودکار اعمال می‌شود |
 | ویبرهٔ اعلان‌ها آزاردهنده است | از سمت config.json/API ممکن نیست — ntfy برای هر پیام فقط «اولویت» دارد (۴/۵ ویبرهٔ طولانی، ۳ کوتاه، ۱/۲ بی‌صدا). در اندروید: تنظیمات → اپ ntfy → Notifications (یا در خود اپ: Settings → Channel settings) → برای کانال‌های اولویت، Vibration را خاموش کنید؛ صدای زنگ باقی می‌ماند |
 | کانتینر exit می‌کند | `docker compose logs` — معمولاً کلید غایب/نامعتبر در config.json (پیام خطا کلید را می‌گوید) |
 | بعد از CreateCompose تنظیمات خوانده نمی‌شود | compose را با **From Path** بسازید، نه با چسباندن محتوا |
-| بعد از تغییر کد، رفتار عوض نشد | ایمیج قدیمی است؛ `docker compose up -d --build` |
 | «⚠ خطای سرویس AI» در لاگ | سرویس موقتاً شلوغ/قطع است — تا رفع شود، اعلان‌ها بدون ارزیابی می‌روند و هیچ فرصتی از دست نمی‌رود (متن خطا در همان لاگ) |
 | «⚠ خطای سرویس AI (HTTP 404 … model_not_found)» در لاگ | آیدی مدل در `config.json` با آنچه سرویس شما انتظار دارد مطابقت ندارد (مثلاً ناقص یا بدون پیشوندِ لازم) — آیدی دقیق را از مستندات یا فهرست مدل‌های اکانت‌تان (`GET /models`) بگیرید |
 | «⚠ خطای سرویس AI (HTTP 401/403)» | 401 = یکی از کلیدهای `ai.api_keys` غلط/منقضی است — در لاگ شمارهٔ کلید می‌آید؛ کلید را در پنل سرویس AI خودتان عوض کنید. 403 = IP سرور شما توسط سرویس AI بلاک است (مثلاً IP برخی دیتاسنترها/کشورها) — از سرور دیگری اجرا کنید |
