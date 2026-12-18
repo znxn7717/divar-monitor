@@ -11,9 +11,8 @@
 
 ماژول ارزیابی هوش مصنوعی (اختیاری) فقط با ai.enabled=true فعال می‌شود؛
 با هر سرویس AI سازگار با OpenAI (نشانی ai.base_url، مدل ai.model و کلیدهای
-ai.api_keys از config.json — فراخوانی‌ها به‌نوبت بین کلیدها پخش می‌شوند
-و هر کلید سهمیهٔ فراخوانی/توکن روزانهٔ خودش را دارد) و قیمت روز طلا، سود خرید
-را برای استخراج طلا می‌سنجد (خریدار در تبریز است).
+ai.api_keys از config.json — فراخوانی‌ها به‌نوبت بین کلیدها پخش می‌شوند)
+و قیمت روز طلا، سود خرید را برای استخراج طلا می‌سنجد (خریدار در تبریز است).
 
 اجرا: python3 divar_gold_monitor.py   یا   docker compose up -d --build
 """
@@ -58,14 +57,6 @@ CONFIG_SPEC = {
     "ai": {"enabled": bool, "base_url": str, "api_keys": list, "model": str},
     "jobs": list,
 }
-
-# کلیدهای اختیاری بخش ai: اگر در config.json نباشند برنامه بی‌خطا با
-# پیش‌فرض خود مدل کار می‌کند (سهمیه‌ها غایب = ۰ = بدون سقف) و اگر باشند
-# اعتبارسنجی می‌شوند. در CONFIG_SPEC نیستند تا نبودشان خطا ندهد و
-# حضورشان هم به‌عنوان کلید ناشناخته گزارش نمی‌شود.
-CONFIG_OPTIONAL = {"ai.reasoning_effort", "ai.max_completion_tokens",
-                   "ai.daily_call_limit", "ai.daily_token_limit"}
-
 CFG = {}
 
 
@@ -125,8 +116,8 @@ def keyword_hit(title, keywords):
 
 def is_phone_number_title(title):
     """عنوانی که فقط شمارهٔ تماس است (مثل «۰۹۱۲.۹۶۴.۹۹.۶۰»)؟ چنین عنوان‌هایی در
-    واقعیت آگهی خدمات/فروش خط‌اند نه کالای الکترونیکی — با AI روشن بدون صرف
-    سهمیهٔ روزانه رد می‌شوند (AI در لاگ واقعی همین کار را می‌کرد)."""
+    واقعیت آگهی خدمات/فروش خط‌اند نه کالای الکترونیکی — با AI روشن بدون
+    فراخوانی AI رد می‌شوند (AI در لاگ واقعی همین کار را می‌کرد)."""
     stripped = _SQUASH_RE.sub("", title).translate(FA2EN)
     digits = re.sub(r"\D", "", stripped)
     return len(digits) >= 8 and digits == stripped
@@ -232,7 +223,7 @@ def load_state():
         pass
     return {"seen": {}, "stats": {"notified": 0, "cycles": 0},
             "first_run_done": False, "last_heartbeat": 0.0,
-            "ai_keys": {"date": "", "next": 0, "exhausted_logged": False, "keys": []}}
+            "ai_keys": {"next": 0, "keys": []}}
 
 
 def save_state(state):
@@ -292,7 +283,7 @@ def notify_ad(ad, ai_verdict=None):
     broken = keyword_hit(ad["title"], CFG["filters"]["broken_keywords"])
     top = bool(ai_verdict and ai_verdict["score"] >= AI_TOP_SCORE)
     # 🤖 فقط وقتی این اعلان با نظر AI ساخته شده؛ اعلان‌های بدون ارزیابی
-    # (خطا یا اتمام سهمیهٔ همهٔ کلیدها) نشانگر AI ندارند تا قابل تشخیص باشند
+    # (خطا) نشانگر AI ندارند تا قابل تشخیص باشند
     title = (("🤖 " if ai_verdict else "") + ("⭐ " if high else "")
              + ("🔧 " if broken else "") + ("💰 " if top else "") + ad["title"])
     if ad["price"]:
@@ -428,36 +419,24 @@ def fetch_ad_description(token):
     return ""
 
 
-def _ai_today_keys(state):
-    """state["ai_keys"] را با امروز و تعداد کلیدهای کانفیگ همگام می‌کند:
-    شمارندهٔ فراخوانی/توکن هر کلید در شبانه‌روز صفر می‌شود و فهرست به
-    اندازهٔ ai.api_keys بزرگ/کوچک می‌شود."""
-    today = datetime.now().strftime("%Y-%m-%d")
+def _ai_key_state(state):
+    """state["ai_keys"] را با تعداد کلیدهای کانفیگ همگام می‌کند: فهرست وضعیت
+    کلیدها (زمان پایان مهلت 429) به اندازهٔ ai.api_keys بزرگ/کوچک می‌شود."""
     n = len(CFG["ai"]["api_keys"])
     ks = state.setdefault("ai_keys", {})
-    if ks.get("date") != today or not isinstance(ks.get("keys"), list):
-        ks.update({"date": today, "next": 0, "exhausted_logged": False,
-                   "keys": [{"calls": 0, "tokens": 0, "cooldown_until": 0.0}
-                            for _ in range(n)]})
+    if not isinstance(ks.get("keys"), list):
+        ks.update({"next": 0, "keys": [{"cooldown_until": 0.0} for _ in range(n)]})
     while len(ks["keys"]) < n:
-        ks["keys"].append({"calls": 0, "tokens": 0, "cooldown_until": 0.0})
+        ks["keys"].append({"cooldown_until": 0.0})
     del ks["keys"][n:]
     ks.setdefault("next", 0)
-    ks.setdefault("exhausted_logged", False)
     return ks
 
 
 def _ai_completion(api_key, prompt, json_mode):
-    """یک فراخوانی به سرویس AI؛ خروجی: (کد وضعیت، متن پاسخ).
-
-    reasoning_effort و max_completion_tokens فقط وقتی در config.json
-    آمده باشند به payload می‌روند؛ نبودشان یعنی مدل از پیش‌فرض خودش
-    استفاده می‌کند."""
+    """یک فراخوانی به سرویس AI؛ خروجی: (کد وضعیت، متن پاسخ)."""
     payload = {"model": CFG["ai"]["model"], "temperature": 0.2,
                "messages": [{"role": "user", "content": prompt}]}
-    for k in ("reasoning_effort", "max_completion_tokens"):
-        if CFG["ai"].get(k) is not None:
-            payload[k] = CFG["ai"][k]
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     # بدون Origin/Referer دیوار — گیت‌وی‌های مثل numes.ai مبدأ غریبه را رد می‌کنند
@@ -469,36 +448,25 @@ def _ai_completion(api_key, prompt, json_mode):
 def ai_evaluate(ad, state):
     """ارزیابی تناسب قیمت با طلای قابل استخراج — تنها با ai.enabled=true فعال است.
 
-    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_keys،
-    و در صورت حضور ai.reasoning_effort و ai.max_completion_tokens).
-    فراخوانی‌ها به‌نوبت (گردشی) بین کلیدهای ai.api_keys پخش می‌شوند؛ هر کلید
-    سهمیهٔ فراخوانی (ai.daily_call_limit) و توکن (ai.daily_token_limit) روزانهٔ
-    خودش را دارد و با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود؛ این ۴ کلید
-    اختیاری‌اند — نبودشان یعنی مدل از پیش‌فرض خودش استفاده می‌کند و
-    سهمیه‌ها بی‌سقف می‌شوند. وقتی همهٔ کلیدها به سقف برسند
-    یا خطا بدهند None برمی‌گردد و اعلان مثل حالت خاموشِ ماژول ارسال می‌شود
+    سرویس AI از config.json خوانده می‌شود (ai.base_url، ai.model، ai.api_keys).
+    فراخوانی‌ها به‌نوبت (گردشی) بین کلیدهای ai.api_keys پخش می‌شوند و هر کلید
+    با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود. وقتی همهٔ کلیدها خطا بدهند
+    None برمی‌گردد و اعلان مثل حالت خاموشِ ماژول ارسال می‌شود
     (fail-open) تا هیچ فرصتی از دست نرود. خروجی: {"buy", "score", "reason",
     "gold_grams", "gold_value_toman", "net_profit_toman"} یا None."""
     if not CFG["ai"]["enabled"]:
         return None
     ai = CFG["ai"]
-    ks = _ai_today_keys(state)
-    limit_calls, limit_tokens = ai.get("daily_call_limit", 0), ai.get("daily_token_limit", 0)
+    ks = _ai_key_state(state)
     now = time.time()
     order = []
     for i in range(len(ai["api_keys"])):
         idx = (ks["next"] + i) % len(ai["api_keys"])
-        k = ks["keys"][idx]
-        if ((not limit_calls or k["calls"] < limit_calls)
-                and (not limit_tokens or k["tokens"] < limit_tokens)
-                and k["cooldown_until"] <= now):
+        if ks["keys"][idx]["cooldown_until"] <= now:
             order.append(idx)
     if not order:
-        if not ks.get("exhausted_logged"):
-            ks["exhausted_logged"] = True
-            log("🛑 همهٔ %d کلید AI به سقف روزانهٔ فراخوانی/توکن رسیدند — تا پایان "
-                "شبانه‌روز اعلان‌ها بدون ارزیابی AI ارسال می‌شوند (مثل حالت خاموش)"
-                % len(ai["api_keys"]))
+        log("⏳ همهٔ %d کلید AI موقتاً محدودند (429) — اعلان بدون ارزیابی AI "
+            "ارسال می‌شود (مثل حالت خاموش)" % len(ai["api_keys"]))
         return None
     wait = AI_MIN_INTERVAL - (time.time() - _ai_last_call[0])
     if wait > 0:
@@ -515,14 +483,7 @@ def ai_evaluate(ad, state):
         if status == 400 and "JSON" in text:
             status, text = _ai_completion(ai["api_keys"][idx], prompt, False)
         if status == 200:
-            ks["keys"][idx]["calls"] += 1
             ks["next"] = (idx + 1) % len(ai["api_keys"])
-            ks["exhausted_logged"] = False
-            try:  # مصرف توکن واقعی از پاسخ — سهمیهٔ TPD هر کلید
-                ks["keys"][idx]["tokens"] += int(
-                    json.loads(text).get("usage", {}).get("total_tokens") or 0)
-            except ValueError:
-                pass
             try:
                 raw = json.loads(text)["choices"][0]["message"]["content"]
             except (ValueError, KeyError, IndexError):
@@ -555,13 +516,12 @@ def ai_evaluate(ad, state):
                     "gold_value_toman": _num("gold_value_toman"),
                     "net_profit_toman": _num("net_profit_toman")}
         if status == 429:
-            # محدودیت لحظه‌ای سرور (RPM/TPM) — درخواست پردازش نشده و از
-            # سهمیه نمی‌کاهد؛ این کلید موقتاً کنار می‌رود و با بعدی ادامه می‌دهیم
+            # محدودیت لحظه‌ای سرور (RPM/TPM) — این کلید موقتاً کنار می‌رود و
+            # با کلید بعدی ادامه می‌دهیم
             ks["keys"][idx]["cooldown_until"] = time.time() + 65
             log("⏳ کلید AI %d از %d موقتاً محدود شد (429) — با کلید بعدی ادامه می‌دهیم"
                 % (idx + 1, len(ai["api_keys"])))
             continue
-        ks["keys"][idx]["calls"] += 1  # پردازش‌شده (مثلاً 400) — از سهمیه می‌کاهد
         log("⚠ خطای سرویس AI (HTTP %s: %s) — اعلان بدون ارزیابی ارسال می‌شود"
             % (status, text[:120]))
         return None
@@ -589,7 +549,7 @@ def consider_ad(ad, state):
         return False
     if CFG["ai"]["enabled"] and is_phone_number_title(ad["title"]):
         # عنوانِ فقط شمارهٔ تماس = آگهی خدمات/فروش خط، نه کالای الکترونیکی؛
-        # در لاگ واقعی AI همین‌ها را همیشه رد می‌کرد — بدون صرف سهمیه رد می‌شود
+        # در لاگ واقعی AI همین‌ها را همیشه رد می‌کرد — بدون فراخوانی AI رد می‌شود
         state["seen"][token] = time.time()
         log("📵 عنوان فقط شمارهٔ تماس — بدون ارزیابی AI رد شد: %s | %s تومان | https://divar.ir/v/%s"
             % (ad["title"], format(ad["price"], ","), token))
@@ -713,13 +673,7 @@ def load_config():
             continue
         if not isinstance(part, dict):
             raise SystemExit("⛔ بخش %s در config.json غایب/نامعتبر است" % section)
-        # کلیدهای اختیاری بخش ai ناشناخته حساب نمی‌شوند؛ اجباری‌ها مثل
-        # قبل با CONFIG_SPEC بررسی می‌شوند.
-        if section == "ai":
-            unknown += ["%s.%s" % (section, k) for k in part
-                        if k not in spec and "%s.%s" % (section, k) not in CONFIG_OPTIONAL]
-        else:
-            unknown += ["%s.%s" % (section, k) for k in part if k not in spec]
+        unknown += ["%s.%s" % (section, k) for k in part if k not in spec]
         for key, kind in spec.items():
             value = part.get(key)
             if kind is int and (isinstance(value, bool) or not isinstance(value, int)):
@@ -744,22 +698,6 @@ def load_config():
     if not (isinstance(ai["api_keys"], list) and ai["api_keys"]
             and all(isinstance(k, str) and k.strip() for k in ai["api_keys"])):
         raise SystemExit("⛔ ai.api_keys باید فهرستی غیرخالی از کلیدهای API باشد")
-    # ۴ کلید اختیاری ai: فقط در صورت حضور در کانفیگ اعتبارسنجی می‌شوند؛
-    # نبودشان خطا ندارد (سهمیه‌ها غایب = بدون سقف؛ دو کلید دیگر = پیش‌فرض مدل)
-    if ai.get("daily_token_limit") is not None and (isinstance(ai["daily_token_limit"], bool)
-            or not isinstance(ai["daily_token_limit"], int) or ai["daily_token_limit"] < 0):
-        raise SystemExit("⛔ ai.daily_token_limit باید عدد صحیح ۰ یا بیشتر باشد (۰ = بدون سقف)")
-    if ai.get("reasoning_effort") is not None and (isinstance(ai["reasoning_effort"], bool)
-            or not isinstance(ai["reasoning_effort"], str)
-            or ai["reasoning_effort"] not in ("low", "medium", "high")):
-        raise SystemExit("⛔ ai.reasoning_effort باید low یا medium یا high باشد")
-    if ai.get("max_completion_tokens") is not None and (isinstance(ai["max_completion_tokens"], bool)
-            or not isinstance(ai["max_completion_tokens"], int)
-            or ai["max_completion_tokens"] < 256):
-        raise SystemExit("⛔ ai.max_completion_tokens باید عدد صحیح حداقل ۲۵۶ باشد")
-    if ai.get("daily_call_limit") is not None and (isinstance(ai["daily_call_limit"], bool)
-            or not isinstance(ai["daily_call_limit"], int) or ai["daily_call_limit"] < 0):
-        raise SystemExit("⛔ ai.daily_call_limit باید عدد صحیح ۰ یا بیشتر باشد (۰ = بدون سقف)")
     for job in cfg["jobs"]:
         if not isinstance(job, dict) or not str(job.get("category") or "").strip():
             raise SystemExit("⛔ هر عضو jobs باید category معتبر داشته باشد")

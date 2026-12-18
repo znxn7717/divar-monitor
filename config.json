@@ -52,28 +52,22 @@
   "notifications": {
     "heartbeat_hours": 6
   },
-  "ai_disabled": {
+  "ai": {
     "enabled": true,
     "base_url": "https://api.apisfreellm.com/v1",
     "api_keys": ["free"],
     "model": "free-ai"
   },
-  "ai": {
+  "ai_disabled1": {
     "enabled": true,
     "base_url": "https://api.numes.ai/api/v1",
-    "api_keys": [""],
+    "api_keys": [],
     "model": "deepseek/deepseek-v4.1-flash:free"
   },
   "ai_disabled2": {
     "enabled": true,
     "base_url": "https://api.groq.com/openai/v1",
-    "api_keys": [
-
-    ],
-    "model": "openai/gpt-oss-120b",
-    "reasoning_effort": "low",
-    "max_completion_tokens": 1024,
-    "daily_call_limit": 950,
-    "daily_token_limit": 190000
+    "api_keys": [],
+    "model": "openai/gpt-oss-120b"
   }
 }
