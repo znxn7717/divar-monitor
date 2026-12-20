@@ -59,7 +59,13 @@
     "heartbeat_hours": 6
   },
   "ai": {
-    "enabled": false,
+    "enabled": true,
+    "base_url": "https://100milionseek.top/v1",
+    "api_keys": [],
+    "model": "deepseek-v4.1-flash-free"
+  },
+  "ai_disabled1": {
+    "enabled": true,
     "base_url": "https://integrate.api.nvidia.com/v1",
     "api_keys": [],
     "model": "z-ai/glm-5.3-flash"

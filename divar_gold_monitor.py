@@ -323,87 +323,107 @@ AI_MIN_INTERVAL = 8.0  # حداقل فاصلهٔ بین دو فراخوانی AI
 _ai_last_call = [0.0]
 AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
 GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
-_gold_cache = [0.0, ""]  # (زمان آخرین دریافت، خط پرامپت) — کش یک‌ساعته
-AI_PROMPT = """تو کارشناس خرید ضایعات الکترونیکی برای استخراج طلا هستی. خریدار در تبریز است. این آگهی دیوار را از نظر سود استخراج طلا ارزیابی کن:
+_gold_cache = [0.0, None]  # (زمان آخرین دریافت، قیمت هر گرم تومان یا None) — کش یک‌ساعته
+# پرامپت از نسخهٔ ۶ انگلیسی است: ترجمهٔ کامل معیارهای نسخهٔ ۵ بدون کوتاه‌سازی —
+# متن انگلیسی در توکنایزر مدل‌ها چند برابر توکن کمتری مصرف می‌کند و دستورها و اعداد
+# ASCII دقیق‌تر اجرا می‌شوند؛ عنوان و توضیحات آگهی همان فارسی می‌ماند و reason طبق
+# قاعدهٔ آخر باید فارسی نوشته شود (عبارت‌های فارسی داخل reason مثل «برند: نامشخص» همین‌طور مانده‌اند).
+AI_PROMPT = """You are an expert buyer of electronic scrap for gold recovery. The buyer is in Tabriz. Evaluate this Divar ad for gold-recovery profit:
 
-عنوان: {title}
-شهر: {city}
-قیمت: {price} تومان
-توضیحات آگهی:
+Title: {title}
+City: {city}
+Price: {price} toman
+Ad description:
 {description}
 
 {gold_price}
 
-جدول مرجع طلای خالص (۲۴ عیار) قابل استخراج از هر واحد:
-- گوشی (هوشمند یا قدیمی): ۰٫۰۵ تا ۰٫۱۵ گرم
-- تلفن سیم‌دار قدیمی: ۰٫۰۳ تا ۰٫۰۶ گرم
-- تلفن بی سیم قدیمی: ۰٫۰۶ تا ۰٫۱ گرم
-- استیک رم: ۰٫۰۲ تا ۰٫۰۵ گرم (SDRAM/DDR1 قدیمی: بالای محدوده؛ DDR4/DDR5: ۰٫۰۱ تا ۰٫۰۲)
-- مادربرد دسکتاپ: ۰٫۱ تا ۰٫۱۵ گرم
-- پردازنده: ۰٫۰۳ تا ۰٫۰۸ گرم (سرامیکی درپوش‌طلایی مثل پنتیم‌پرو و RISC/سرور قدیمی: ۰٫۳ تا ۰٫۵۵؛ سرامیکی معمولی ۳۸۶/۴۸۶: ۰٫۱ تا ۰٫۲۵؛ پلاستیکی پین‌دار پنتیم۳/۴: ۰٫۰۲ تا ۰٫۰۸؛ جدید بدون پین (Core/Xeon): ۰٫۰۱ تا ۰٫۰۴)
-- کارت گرافیک: ۰٫۰۸ تا ۰٫۱۵ گرم
-- برد صنعتی، هش‌برد ماینر، برد سرور: ۰٫۱۵ تا ۰٫۲ گرم
-- کنسول بازی: ۰٫۱۵ تا ۰٫۲ گرم
-- مودم، گیرنده: ۰٫۰۵ تا ۰٫۱ گرم
-- پخش یا ضبط خودرو، دستگاه صوتی یا تصویری، دوربین مداربسته: ۰٫۱ تا ۰٫۱۵ گرم
-- دوربین فیلم برداری دیجیتال: ۰٫۱ تا ۰٫۲ گرم
-- دوربین عکاسی دیجیتال: ۰٫۱ تا ۰٫۱۵ گرم
-- اکسسوری (ریموت، فلش، ایرپاد، ساعت هوشمند، ماوس): ۰ تا ۰٫۰۱ گرم
-در جدول نیست؟ نزدیک‌ترین ردیف را با توجه به تعداد و اندازهٔ بردها تخمین بزن.
+Reference table of pure gold (24 karat) recoverable per unit:
+- Mobile phone (smartphone or old): 0.05 to 0.15 g
+- Old landline (corded) telephone: 0.03 to 0.06 g
+- Old cordless telephone: 0.06 to 0.1 g
+- RAM stick: 0.02 to 0.05 g (old SDRAM/DDR1: upper end of the range; DDR4/DDR5: 0.01 to 0.02)
+- Desktop motherboard: 0.1 to 0.15 g
+- CPU: 0.03 to 0.08 g (gold-lidded ceramic such as Pentium Pro and old RISC/server chips: 0.3 to 0.55; common ceramic 386/486: 0.1 to 0.25; plastic pin-grid Pentium 3/4: 0.02 to 0.08; modern pinless (Core/Xeon): 0.01 to 0.04)
+- Graphics card: 0.08 to 0.15 g
+- Industrial board, miner hashboard, server board: 0.15 to 0.2 g
+- Game console: 0.15 to 0.2 g
+- Modem, receiver: 0.05 to 0.1 g
+- Car player or recorder, audio or video device, CCTV camera: 0.1 to 0.15 g
+- Digital camcorder: 0.1 to 0.2 g
+- Digital photo camera: 0.1 to 0.15 g
+- Accessory (remote, USB flash drive, earbuds, smartwatch, mouse): 0 to 0.01 g
+Not in the table? Estimate with the closest row, considering the number and size of the boards.
 
-ضریب برند (در گرمِ هر جدول ضرب کن و بنویس):
-- ژاپن و اروپای قدرتمند (آلمان، فنلاند، هلند و مانند آن): ×۱ (جدول مرجع خودِ این‌هاست)
-- آمریکا و کانادا: ×۱٫۲
-- کرهٔ جنوبی، تایوان، فیلیپین و شرق آسیای دیگر: ×۰٫۷۵
-- چین، هند و ایران: ×۰٫۴
-قواعد برند:
-- برند را از عنوان و توضیحات پیدا کن — فارسی یا انگلیسی (مثلاً «سونی» = «Sony» ژاپنی، «Aiwa» ژاپنی؛ «مارشال» = «Marshall» ساخت چین). برند روشن نیست؟ ضریب ۰٫۷ و «برند: نامشخص» در reason بنویس. برندِ فرعیِ متعلق به مالکِ دیگر را با مالکِ واقعی بگیر (JBL → Harley-Davidson آمریکا ×۱٫۲؛ شیائومی/Redmi/Poco → چین ×۰٫۴).
+Brand multiplier (multiply it into the grams from the table and write it down):
+- Japan and premium Europe (Germany, Finland, Netherlands and the like): ×1 (the reference table is based on these)
+- USA and Canada: ×1.2
+- South Korea, Taiwan, Philippines and the rest of East Asia: ×0.75
+- China, India and Iran: ×0.4
+Brand rules:
+- Find the brand from the title and description — in Persian or English (e.g. «سونی» = «Sony» (Japan), «Aiwa» (Japan); «مارشال» = «Marshall» (made in China)). Brand not clear? Use multiplier 0.7 and write «برند: نامشخص» in reason. Take a sub-brand from its real owner (JBL → Harley-Davidson USA ×1.2; Xiaomi/Redmi/Poco → China ×0.4).
 
-- پردازنده، استیک رم و مادربردِ برندساز جدا از برند دستگاه (Intel و AMD آمریکایی ×۱٫۲؛ Samsung کره‌ای ×۰٫۷۵؛ Hynix کره‌ای ×۰٫۷۵؛ Kingston/میکرون آمریکایی/تایوانی ×۱–۱٫۲؛ برندساز برد ناشناخته: ×۰٫۷) — چون مظهر طلا خودِ چیپ‌هاست، نه برند دستگاه.
-- مرز دسته: فرعی‌های برند-محور (اسپیکر کوچک، هدست، ماوس، کیبورد، پاور) معمولاً با برند «لوکس» فروخته می‌شوند (JBL، Corsair، Logitech) اما فقط یک برد کوچک دارند — برای این‌ها ضریب برند را اعمال نکن و از پایین جدول استفاده کن؛ ضریب برند فقط برای خودِ دستگاه اصلی (کنسول، تلفن، دوربین، گوشی، لپتاپ) است.
-- برند دستگاه را در reason بنویس تا راستی‌آزمایی کنم (مثلاً «برند: Aiwa ژاپنی ×۱»).
+- CPUs, RAM sticks and motherboards are judged by their chip maker, separate from the device brand (Intel and AMD, USA: ×1.2; Samsung, Korea: ×0.75; Hynix, Korea: ×0.75; Kingston/Micron, USA/Taiwan: ×1–1.2; unknown board maker: ×0.7) — because the gold carrier is the chips themselves, not the device brand.
+- Category boundary: brand-driven accessories (small speaker, headset, mouse, keyboard, PSU) are usually sold under a «luxury» brand (JBL, Corsair, Logitech) but have only one small board — for these, do NOT apply the brand multiplier and use the bottom of the table; the brand multiplier is only for the main device itself (console, telephone, camera, phone, laptop).
+- Write the device brand in reason so I can verify it (e.g. «برند: Aiwa ژاپنی ×۱»).
 
-قواعد محاسبه — قدم‌به‌قدم و با عدد صریح:
-۱. تعداد دستگاه‌ها را از عنوان و توضیحات بشمار؛ لات عمده = گرمِ هر واحد × تعداد. ولی «شمارش توهمی» ممنوع: عدد فقط وقتی قابل‌اتکاست که آگهی صریح بگوید دستگاه موجود و برای فروش است. قیمت هر دستگاه در لات > ۷۵ دلار (≈ >۸ میلیون تومان) یعنی دستگاه سالمِ گران است، نه ضایعات — گرمِ همان دسته را نصف کن. تعداد صریح نیست؟ فقط همان یکی که قطعاً هست را حساب کن و «تعداد نامشخص» در reason بنویس.
-۲. گرم پایه را از جدول انتخاب کن، ضریب برند را اعمال کن (گرم نهایی = گرم جدول × ضریب برند) و ارزش طلا = گرم نهایی × قیمت هر گرم (بالا) را دقیق حساب کن و بنویس.
-۳. تنها کسر مجاز: هزینهٔ ارسال واقعی (تعرفهٔ پست پیشتاز ۱۴۰۵)، بر اساس وزن تخمینی لات: سبک تا ۱ کیلو (چند پردازنده، رم، گوشی) ≈ ۱۲۰٬۰۰۰؛ ۲ تا ۵ کیلو (لات مادربرد، کنسول، کیس) ≈ ۲۰۰٬۰۰۰ تا ۳۳۰٬۰۰۰ تومان. شهر تبریز = ۱۰۰٬۰۰۰. هیچ «ریسک»، «هزینهٔ پردازش» یا کسر بی‌عدد دیگری اعمال نکن.
-۴. سود خالص = ارزش طلا − قیمت آگهی − همین هزینهٔ ارسال.
-۵. مقایسه را صریح بنویس و جهتش را با خودِ اعداد ثابت کن: اگر ارزش طلا از قیمت آگهی بیشتر است، سود مثبت است — هرگز برعکس نخوان و سودِ چندبرابری را «کم» ننویس.
-۶. دستگاه خراب اشکالی ندارد — معمولاً ارزان‌تر و بهتر است. قاب، گلس، شارژر، خدمات، نصب، اکانت و کالای مجازی طلا ندارند.
+Calculation rules — step by step, with explicit numbers:
+1. Count the devices from the title and description; wholesale lot = grams per unit × count. But "hallucinated counting" is forbidden: a count is reliable only if the ad explicitly says the devices exist and are for sale. A per-device price within a lot > $75 (≈ >8,000,000 toman) means a healthy, expensive device, not scrap — halve the grams for that category. Count not explicit? Count only the one unit that is certainly there and write «تعداد نامشخص» in reason.
+2. Pick the base grams from the table, apply the brand multiplier (final grams = table grams × brand multiplier), and compute the gold value = final grams × price per gram (above) exactly, and write it.
+3. The only allowed deduction: the actual shipping cost (1405 express-post tariff), based on the estimated weight of the lot: light, up to 1 kg (a few CPUs, RAM sticks, phones) ≈ 120,000; 2 to 5 kg (motherboard/console/case lot) ≈ 200,000 to 330,000 toman. City of Tabriz = 100,000. Apply no "risk", "processing cost" or any other unquantified deduction.
+4. Net profit = gold value − ad price − this shipping cost.
+5. State the comparison explicitly and prove its direction with the numbers themselves: if the gold value is greater than the ad price, the profit is positive — never read it the other way around, and never call a multi-fold profit «small».
+6. A broken device is fine — it is usually cheaper and better. Cases, screen protectors, chargers, services, installation, accounts and virtual goods contain no gold.
 
-آگهی‌های غیرقابل خرید — این‌ها سود ندارند و ارزش طلا در آن‌ها باید ≈ ۰ باشد (همه با buy=false، score ≤ ۱۰):
-- خدمات و نصب و تعمیر (کپی‌خور کنسول، جیلبریک، شارژ کارتریج، فیوژن فیبر، تعمیر تخصصی، سرویس و نصب دوربین/دزدگیر).
-- فروش اقساطی/چکی/شرایطی (پیش‌پرداخت، سفته، ثبت‌نام آنلاین، «شرایط خرید»، «نیکارت»): قیمتِ آگهی پیش‌پرداخت است نه قیمت دستگاه؛ دستگاه هم نیست — فقط ثبت درخواست.
-- اجاره/کرایه و «می‌خرم/میخرم» (خریدار ضایعات).
-- «قیمت توافقی» یا بدون قیمت قطعی: ارزش طلا را فقط با حداقلِ قطعی (۱ دستگاه) حساب کن و سود را از همان بگذر — معمولاً منفی می‌شود.
-- قطعه‌ٔ بدون برد: پاور/فن/کول‌پد/آداپتور/کارتریج/رول خودپرداز/فیلم عکاسی/پچ‌کورد/کنترل/کیبورد/باتری و کاور — برد اصلی ندارند؛ گرم ≈ ۰٫۰ (پاور تا ۰٫۰۱).
-- ستاک/فروشگاه اینترنتی که فقط «ثبت درخواست» می‌فروشد.
+Non-buyable ads — these have no profit and their gold value must be ≈ 0 (all with buy=false, score ≤ 10):
+- Services, installation and repair (console mod-chip, jailbreak, cartridge refilling, fiber-optic splicing, specialized repair, camera/burglar-alarm service and installation).
+- Installment/cheque/conditional sales (down payment, promissory note, online registration, «شرایط خرید», «نیکارت»): the ad price is a down payment, not the device price; there is no device either — only application registration.
+- Rent/hire and «می‌خرم» ("I buy" — scrap-buyer ads).
+- «قیمت توافقی» (negotiable) or no firm price: compute the gold value only with the certain minimum (1 device) and judge the profit from that — it will usually be negative.
+- Parts with no board: PSU/fan/cooling pad/adapter/cartridge/ATM roller/photographic film/patch cable/remote/keyboard/battery and cover — they have no main board; grams ≈ 0.0 (PSU up to 0.01).
+- Online shop/stock listings that sell only «ثبت درخواست» (application registration).
 
-قاعدهٔ تصمیم:
-- buy = true فقط وقتی سود خالص ≥ ۳۰۰٬۰۰۰ تومان است، یا ارزش طلا ≥ ۱٫۵ برابر قیمت آگهی.
-- score با نسبت ارزش طلا به قیمت بالا و پایین می‌رود: ~۱ برابر ≈ ۲۰، ~۱٫۵ برابر ≈ ۵۰، ~۲ برابر ≈ ۷۰، ~۳ برابر یا بیشتر ≈ ۹۰.
-- reason فقط یک جمله: گرم، ارزش تومانی، و مقایسهٔ صریح با قیمت آگهی.
+Decision rule:
+- buy = true only when net profit ≥ 300,000 toman, or gold value ≥ 1.5 × the ad price.
+- score moves up and down with the ratio of gold value to ad price: ~1× ≈ 20, ~1.5× ≈ 50, ~2× ≈ 70, ~3× or more ≈ 90.
+- reason is one sentence only: grams, toman value, and an explicit comparison with the ad price. Write reason in Persian.
 
-فقط همین JSON را برگردان، هیچ متن دیگری ننویس:
+Return only this JSON and write no other text:
 {{"buy": true, "score": 90, "gold_grams": 0.15, "gold_value_toman": 5321000, "net_profit_toman": 4201000, "reason": "۳ پردازندهٔ سرامیکی ≈ ۰٫۱۵ گرم ≈ ۵٬۳۲۱٬۰۰۰ تومان > قیمت ۱٬۰۰۰٬۰۰۰ + ۱۲۰٬۰۰۰ ارسال — سود ≈ ۴٬۲۰۰٬۰۰۰ تومان"}}
 """
 
 
-def gold_price_line():
+def gold_price_toman():
     """قیمت روز طلای ۲۴ عیار (خالص — همان چیزی که بعد از استخراج می‌ماند) از
-    tgju با کش یک‌ساعته؛ در خطا یا قطعی، مدل از دانش خودش تخمین می‌زند."""
+    tgju با کش یک‌ساعته؛ در خطا یا قطعی None برمی‌گردد و مدل از دانش خودش
+    تخمین می‌زند."""
     if time.time() - _gold_cache[0] < 3600:
         return _gold_cache[1]
-    line = "قیمت روز طلا داده نشد — از دانش خودت تخمین بزن."
+    price = None
     status, text = http(GOLD_PRICE_URL)
     if status == 200:
         try:
-            g24 = int(re.sub(r"\D", "", json.loads(text)["current"]["geram24"]["p"])) // 10
-            line = "قیمت روز طلای خالص (۲۴ عیار): هر گرم ≈ {:,} تومان".format(g24)
+            price = int(re.sub(r"\D", "", json.loads(text)["current"]["geram24"]["p"])) // 10
         except (ValueError, KeyError, IndexError):
             pass
-    _gold_cache[:] = [time.time(), line]
-    return line
+    _gold_cache[:] = [time.time(), price]
+    return price
+
+
+def gold_price_line():
+    """خط قیمت طلا به فارسی — برای لاگِ هر دوره (🥇)."""
+    g24 = gold_price_toman()
+    if g24:
+        return "قیمت روز طلای خالص (۲۴ عیار): هر گرم ≈ {:,} تومان".format(g24)
+    return "قیمت روز طلا داده نشد"
+
+
+def gold_price_prompt_en():
+    """همان خط به انگلیسی — برای داخل پرامپت AI؛ توکن کمتری مصرف می‌کند."""
+    g24 = gold_price_toman()
+    if g24:
+        return "Today's pure gold (24 karat) price: ≈ {:,} toman per gram".format(g24)
+    return "Today's gold price was not provided — estimate it from your own knowledge."
 
 
 def fetch_ad_description(token):
@@ -478,7 +498,7 @@ def ai_evaluate(ad, state):
     prompt = AI_PROMPT.format(
         title=ad["title"], price=ad["price"], city=ad["city"] or "—",
         description=(fetch_ad_description(ad["token"]) or "—")[:2000],
-        gold_price=gold_price_line())
+        gold_price=gold_price_prompt_en())
     for idx in order:
         # تلاش با حالت JSON سازگار با OpenAI؛ اگر اعتبارسنجی خروجی JSON مدل
         # خطای ۴۰۰ داد، یک بار بدون آن (خروجی آزاد + استخراج JSON با regex)
