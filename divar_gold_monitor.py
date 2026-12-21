@@ -53,7 +53,7 @@ CONFIG_SPEC = {
              "max_pages_per_job": int},
     "filters": {"exclude_keywords": list, "high_value_keywords": list,
                 "broken_keywords": list},
-    "notifications": {"heartbeat_hours": int},
+    "notifications": {"heartbeat_hours": int, "notify_on_error": bool},
     "ai": {"enabled": bool, "base_url": str, "api_keys": list, "model": str},
     "jobs": list,
 }
@@ -278,7 +278,7 @@ def ai_summary(verdict):
 
 
 def notify_ad(ad, ai_verdict=None):
-    """اعلان یک آگهی؛ True اگر اعلان رسید. سود بالا (نمرهٔ AI ≥ ۷۰) → تاکید."""
+    """اعلان یک آگهی؛ True اگر اعلان رسید. سود بالا (نمرهٔ AI ≥ AI_TOP_SCORE) → تاکید."""
     high = keyword_hit(ad["title"], CFG["filters"]["high_value_keywords"])
     broken = keyword_hit(ad["title"], CFG["filters"]["broken_keywords"])
     top = bool(ai_verdict and ai_verdict["score"] >= AI_TOP_SCORE)
@@ -307,12 +307,19 @@ def notify_ad(ad, ai_verdict=None):
 
 
 def send_heartbeat(state):
-    """هر چند ساعت یک پیام «ربات فعاله» تا قطعی بی‌صدا گمراه‌تان نکند."""
+    """هر چند ساعت یک پیام «ربات فعاله» تا قطعی بی‌صدا گمراه‌تان نکند.
+    وضعیت داخلی (دوره‌ها و اعلان‌های کل) هم در پیام می‌آید تا سکوت ربات از
+    خرابی قابل تفکیک باشد — در لاگ واقعی ۲۴ ساعته heartbeat صفر بار اجرا
+    شده بود و «یک روز بدون اعلان» از خرابی کامل تشخیص‌ناپذیر بود."""
     hours = CFG["notifications"]["heartbeat_hours"]
     if hours and time.time() - state.get("last_heartbeat", 0) >= hours * 3600:
-        if send_notification("🟢 ربات شکار طلادار فعال است",
-                             "آخرین بررسی: " + datetime.now().strftime("%H:%M:%S"),
-                             priority=3):
+        if send_notification(
+                "🟢 ربات شکار طلادار فعال است",
+                "آخرین بررسی: {:%H:%M:%S} | دوره‌ها: {} | اعلان‌ها: {}".format(
+                    datetime.now(),
+                    state.get("stats", {}).get("cycles", 0),
+                    state.get("stats", {}).get("notified", 0)),
+                priority=3):
             state["last_heartbeat"] = time.time()
             save_state(state)
 
@@ -321,7 +328,7 @@ def send_heartbeat(state):
 AI_COMPLETIONS_PATH = "/chat/completions"  # به انتهای ai.base_url چسبیده می‌شود
 AI_MIN_INTERVAL = 8.0  # حداقل فاصلهٔ بین دو فراخوانی AI (ثانیه) — محافظه‌کارانه زیر سقف‌های نرخ (RPM) سرویس‌های AI
 _ai_last_call = [0.0]
-AI_TOP_SCORE = 70  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰)
+AI_TOP_SCORE = 40  # نمرهٔ AI بالاتر از این = سود بالا → اعلان با تاکید (اولویت ۵ و 💰) — هم‌راستا با نمرهٔ ~۱٫۲ برابر قاعدهٔ نمره‌گذاری
 GOLD_PRICE_URL = "https://call1.tgju.org/ajax.json"  # قیمت روز طلا (ریال)
 _gold_cache = [0.0, None]  # (زمان آخرین دریافت، قیمت هر گرم تومان یا None) — کش یک‌ساعته
 # پرامپت از نسخهٔ ۶ انگلیسی است: ترجمهٔ کامل معیارهای نسخهٔ ۵ بدون کوتاه‌سازی —
@@ -332,7 +339,7 @@ AI_PROMPT = """You are an expert buyer of electronic scrap for gold recovery. Th
 
 Title: {title}
 City: {city}
-Price: {price} toman
+Price: {price} toman (the Divar ad field price — this is the reference price; if the description explicitly states a different total price for the whole lot, use that one and report both)
 Ad description:
 {description}
 
@@ -361,17 +368,17 @@ Brand multiplier (multiply it into the grams from the table and write it down):
 - South Korea, Taiwan, Philippines and the rest of East Asia: ×0.75
 - China, India and Iran: ×0.4
 Brand rules:
-- Find the brand from the title and description — in Persian or English (e.g. «سونی» = «Sony» (Japan), «Aiwa» (Japan); «مارشال» = «Marshall» (made in China)). Brand not clear? Use multiplier 0.7 and write «برند: نامشخص» in reason. Take a sub-brand from its real owner (JBL → Harley-Davidson USA ×1.2; Xiaomi/Redmi/Poco → China ×0.4).
+- Find the brand from the title and description — in Persian or English (e.g. «سونی» = «Sony» (Japan), «Aiwa» (Japan); «مارشال» = «Marshall» (made in China)). Brand not clear? Use multiplier 0.8 and write «برند: نامشخص» in reason. Take a sub-brand from its real owner (JBL → Harley-Davidson USA ×1.2; Xiaomi/Redmi/Poco → China ×0.4).
 
-- CPUs, RAM sticks and motherboards are judged by their chip maker, separate from the device brand (Intel and AMD, USA: ×1.2; Samsung, Korea: ×0.75; Hynix, Korea: ×0.75; Kingston/Micron, USA/Taiwan: ×1–1.2; unknown board maker: ×0.7) — because the gold carrier is the chips themselves, not the device brand.
+- CPUs, RAM sticks and motherboards are judged by their chip maker, separate from the device brand (Intel and AMD, USA: ×1.2; Samsung, Korea: ×0.75; Hynix, Korea: ×0.75; Kingston/Micron, USA/Taiwan: ×1–1.2; unknown board maker: ×0.8) — because the gold carrier is the chips themselves, not the device brand.
 - Category boundary: brand-driven accessories (small speaker, headset, mouse, keyboard, PSU) are usually sold under a «luxury» brand (JBL, Corsair, Logitech) but have only one small board — for these, do NOT apply the brand multiplier and use the bottom of the table; the brand multiplier is only for the main device itself (console, telephone, camera, phone, laptop).
 - Write the device brand in reason so I can verify it (e.g. «برند: Aiwa ژاپنی ×۱»).
 
 Calculation rules — step by step, with explicit numbers:
-1. Count the devices from the title and description; wholesale lot = grams per unit × count. But "hallucinated counting" is forbidden: a count is reliable only if the ad explicitly says the devices exist and are for sale. A per-device price within a lot > $75 (≈ >8,000,000 toman) means a healthy, expensive device, not scrap — halve the grams for that category. Count not explicit? Count only the one unit that is certainly there and write «تعداد نامشخص» in reason.
+1. Count the devices from the title and description; wholesale lot = grams per unit × count. But "hallucinated counting" is forbidden: a count is reliable only if the ad explicitly says the devices exist and are for sale. A per-device price within a lot > $75 (≈ >8,000,000 toman) means a healthy, expensive device, not scrap — halve the grams for that category. Count not explicit? Count only the one unit that is certainly there and write «تعداد نامشخص» in reason. Words like «یکجا / عمده / تکی» (wholesale/together) with no number mean at least 3 units — estimate conservatively and write «تعداد تقریبی» in reason.
 2. Pick the base grams from the table, apply the brand multiplier (final grams = table grams × brand multiplier), and compute the gold value = final grams × price per gram (above) exactly, and write it.
 3. The only allowed deduction: the actual shipping cost (1405 express-post tariff), based on the estimated weight of the lot: light, up to 1 kg (a few CPUs, RAM sticks, phones) ≈ 120,000; 2 to 5 kg (motherboard/console/case lot) ≈ 200,000 to 330,000 toman. City of Tabriz = 100,000. Apply no "risk", "processing cost" or any other unquantified deduction.
-4. Net profit = gold value − ad price − this shipping cost.
+4. Net profit = gold value − ad price − this shipping cost — always subtract the shipping, even when the gold value is 0 (then net profit is negative: −ad price − shipping).
 5. State the comparison explicitly and prove its direction with the numbers themselves: if the gold value is greater than the ad price, the profit is positive — never read it the other way around, and never call a multi-fold profit «small».
 6. A broken device is fine — it is usually cheaper and better. Cases, screen protectors, chargers, services, installation, accounts and virtual goods contain no gold.
 
@@ -384,8 +391,8 @@ Non-buyable ads — these have no profit and their gold value must be ≈ 0 (all
 - Online shop/stock listings that sell only «ثبت درخواست» (application registration).
 
 Decision rule:
-- buy = true only when net profit ≥ 300,000 toman, or gold value ≥ 1.5 × the ad price.
-- score moves up and down with the ratio of gold value to ad price: ~1× ≈ 20, ~1.5× ≈ 50, ~2× ≈ 70, ~3× or more ≈ 90.
+- buy = true only when net profit ≥ 150,000 toman, or gold value ≥ 1.2 × the ad price.
+- score moves up and down with the ratio of gold value to ad price: ~1× ≈ 20, ~1.2× ≈ 40, ~1.5× ≈ 60, ~2× ≈ 75, ~3× or more ≈ 95.
 - reason is one sentence only: grams, toman value, and an explicit comparison with the ad price. Write reason in Persian.
 
 Return only this JSON and write no other text:
@@ -475,8 +482,10 @@ def ai_evaluate(ad, state):
     فراخوانی‌ها به‌نوبت (گردشی) بین کلیدهای ai.api_keys پخش می‌شوند و هر کلید
     با خطای 429 موقتاً (۶۵ ثانیه) کنار می‌رود. وقتی همهٔ کلیدها خطا بدهند
     None برمی‌گردد و اعلان مثل حالت خاموشِ ماژول ارسال می‌شود
-    (fail-open) تا هیچ فرصتی از دست نرود. خروجی: {"buy", "score", "reason",
-    "gold_grams", "gold_value_toman", "net_profit_toman"} یا None."""
+    (fail-open — رفتار پیش‌فرض) تا هیچ فرصتی از دست نرود؛ با
+    notifications.notify_on_error=false در config.json در خطا هیچ
+    اعلانِ بدون ارزیابی نمی‌رود (خبر بی‌اعتبار). خروجی: {"buy", "score",
+    "reason", "gold_grams", "gold_value_toman", "net_profit_toman"} یا None."""
     if not CFG["ai"]["enabled"]:
         return None
     ai = CFG["ai"]
@@ -488,9 +497,15 @@ def ai_evaluate(ad, state):
         if ks["keys"][idx]["cooldown_until"] <= now:
             order.append(idx)
     if not order:
-        log("⏳ همهٔ %d کلید AI موقتاً محدودند (429) — اعلان بدون ارزیابی AI "
-            "ارسال می‌شود (مثل حالت خاموش)" % len(ai["api_keys"]))
-        return None
+        log("⏳ همهٔ %d کلید AI موقتاً محدودند (429)" % len(ai["api_keys"]))
+        if CFG["notifications"]["notify_on_error"]:
+            log("   اعلان بدون ارزیابی AI ارسال می‌شود (مثل حالت خاموش)")
+            return None
+        log("   notify_on_error=false — اعلان بدون ارزیابی نمی‌رود")
+        return {"buy": False, "score": 0,
+                "reason": "سرویس AI موقتاً محدود بود (429) — بدون ارزیابی اعلان نمی‌رود",
+                "gold_grams": None, "gold_value_toman": None,
+                "net_profit_toman": None, "error": True}
     wait = AI_MIN_INTERVAL - (time.time() - _ai_last_call[0])
     if wait > 0:
         time.sleep(wait)
@@ -510,18 +525,20 @@ def ai_evaluate(ad, state):
             try:
                 raw = json.loads(text)["choices"][0]["message"]["content"]
             except (ValueError, KeyError, IndexError):
-                log("⚠ پاسخ نامعتبر سرویس AI — اعلان بدون ارزیابی ارسال می‌شود")
-                return None
+                log("⚠ پاسخ نامعتبر سرویس AI")
+                break
             m = re.search(r"\{.*\}", raw, re.S)
             if not m:
-                log("⚠ خروجی JSON از AI برداشته نشد — اعلان بدون ارزیابی AI ارسال می‌شود")
-                return None
+                log("⚠ خروجی JSON از AI برداشته نشد")
+                break
             try:
                 data = json.loads(m.group(0))
             except ValueError:
-                return None
+                log("⚠ JSON خروجی AI قابل خواندن نبود")
+                break
             if not isinstance(data.get("buy"), bool):
-                return None
+                log("⚠ JSON خروجی AI فیلد buy معتبر ندارد")
+                break
             score = data.get("score")
             grams = data.get("gold_grams")
 
@@ -537,7 +554,8 @@ def ai_evaluate(ad, state):
                     "gold_grams": (round(float(grams), 3)
                                   if isinstance(grams, (int, float)) and not isinstance(grams, bool) and grams >= 0 else None),
                     "gold_value_toman": _num("gold_value_toman"),
-                    "net_profit_toman": _num("net_profit_toman")}
+                    "net_profit_toman": _num("net_profit_toman"),
+                    "error": False}
         if status == 429:
             # محدودیت لحظه‌ای سرور (RPM/TPM) — این کلید موقتاً کنار می‌رود و
             # با کلید بعدی ادامه می‌دهیم
@@ -545,10 +563,19 @@ def ai_evaluate(ad, state):
             log("⏳ کلید AI %d از %d موقتاً محدود شد (429) — با کلید بعدی ادامه می‌دهیم"
                 % (idx + 1, len(ai["api_keys"])))
             continue
-        log("⚠ خطای سرویس AI (HTTP %s: %s) — اعلان بدون ارزیابی ارسال می‌شود"
-            % (status, text[:120]))
+        log("⚠ خطای سرویس AI (HTTP %s: %s)" % (status, text[:120]))
+        break
+    # شکست سرویس (شبکه/پاسخ نامعتبر/همهٔ کلیدها 429) — طبق notifications.notify_on_error:
+    # true (پیش‌فرض) = fail-open یعنی None → اعلان بدون ارزیابی مثل حالت خاموش؛
+    # false = ردِ قابل تشخیص با error=true → اعلان نمی‌رود
+    if CFG["notifications"]["notify_on_error"]:
+        log("   اعلان بدون ارزیابی AI ارسال می‌شود (fail-open)")
         return None
-    return None  # همهٔ کلیدهای این نوبت 429 خوردند → اعلان بدون ارزیابی (fail-open)
+    log("   notify_on_error=false — اعلان بدون ارزیابی نمی‌رود")
+    return {"buy": False, "score": 0,
+            "reason": "سرویس AI پاسخ نداد — بدون ارزیابی اعلان نمی‌رود",
+            "gold_grams": None, "gold_value_toman": None,
+            "net_profit_toman": None, "error": True}
 
 
 # --------------------------- منطق اصلی ---------------------------
@@ -581,8 +608,12 @@ def consider_ad(ad, state):
     if verdict is not None and not verdict["buy"]:
         state["seen"][token] = time.time()
         summary = ai_summary(verdict)
-        log("🤖 AI رد کرد (%d/100%s): %s | %s تومان | https://divar.ir/v/%s | %s"
-            % (verdict["score"], (" | " + summary) if summary else "",
+        # ردِ سرویس‌نشده (⚠ و error=true) از ردِ واقعی مدل (🤖) جدا می‌شود تا
+        # آمار تصمیم‌های واقعی مدل در لاگ آلوده نگردد
+        mark = ("⚠ AI در دسترس نبود و اعلان نفرستاد"
+                if verdict.get("error") else "🤖 AI رد کرد")
+        log("%s (%d/100%s): %s | %s تومان | https://divar.ir/v/%s | %s"
+            % (mark, verdict["score"], (" | " + summary) if summary else "",
                ad["title"], format(ad["price"], ","), token,
                verdict["reason"] or "به‌صرفه نیست"))
         return False
@@ -698,6 +729,9 @@ def load_config():
             raise SystemExit("⛔ بخش %s در config.json غایب/نامعتبر است" % section)
         unknown += ["%s.%s" % (section, k) for k in part if k not in spec]
         for key, kind in spec.items():
+            # notify_on_error اختیاری است: غایب = مجاز (پیش‌فرستش را پایین‌تر می‌گذاریم)
+            if section == "notifications" and key == "notify_on_error" and key not in part:
+                continue
             value = part.get(key)
             if kind is int and (isinstance(value, bool) or not isinstance(value, int)):
                 raise SystemExit("⛔ %s.%s باید عدد صحیح باشد" % (section, key))
@@ -715,6 +749,9 @@ def load_config():
         raise SystemExit("⛔ scan.max_pages_per_job باید بین ۱ تا ۱۰ باشد")
     if cfg["notifications"]["heartbeat_hours"] < 0:
         raise SystemExit("⛔ notifications.heartbeat_hours باید ۰ یا بیشتر باشد")
+    # notify_on_error اختیاری است: غایب = true (رفتار همیشگی fail-open)؛
+    # false یعنی در خطای سرویس AI هیچ اعلانِ بدون ارزیابی ارسال نشود
+    cfg["notifications"].setdefault("notify_on_error", True)
     ai = cfg["ai"]
     if not ai["base_url"].startswith("http") or not ai["model"].strip():
         raise SystemExit("⛔ ai.base_url باید با http شروع شود و ai.model خالی نباشد")

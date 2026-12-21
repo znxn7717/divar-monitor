@@ -56,7 +56,8 @@
     { "name": "ضبط خودرو", "category": "parts-accessories", "query": "ضبط" }
   ],
   "notifications": {
-    "heartbeat_hours": 6
+    "heartbeat_hours": 6,
+    "notify_on_error": true   // fail-open — در خطای سرویس AI اعلان بدون ارزیابی می‌رود.
   },
   "ai": {
     "enabled": true,
