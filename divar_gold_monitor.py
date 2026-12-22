@@ -250,6 +250,12 @@ def send_notification(title, message, priority=4, click="", icon="", tags=()):
     if status == 200:
         return True
     if not CFG["ntfy"]["relay_enabled"]:
+        # شکست اعلان بی‌صدا نمی‌ماند (لاگ واقعی ۱۳ ساعتهٔ ۱۴۰۵-۱۰-۰۲:
+        # ۱۰۱/۱۰۱ ارسال شکست، ۰ لاگ)؛ علت محتمل و راه‌حل هم در پیام هست
+        log("❌ ارسال اعلان به %s شکست خورد (HTTP %s) — «%s». اگر پیوسته "
+            "تکرار شد سرورِ شما به ntfy.sh دسترسی ندارد؛ relay_enabled=true "
+            "در config.json رلهٔ translate.goog را فعال می‌کند"
+            % (CFG["ntfy"]["server"], status, title[:60]))
         return False
     # رلهٔ گوگل‌ترنسلیت — برای سرورهایی که به ntfy.sh مستقیم دسترسی ندارند:
     #   https://ntfy.sh  →  https://ntfy-sh.translate.goog  (فقط GET publish)

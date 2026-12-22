@@ -57,7 +57,7 @@
   ],
   "notifications": {
     "heartbeat_hours": 6,
-    "notify_on_error": true   // fail-open — در خطای سرویس AI اعلان بدون ارزیابی می‌رود.
+    "notify_on_error": true
   },
   "ai": {
     "enabled": true,
